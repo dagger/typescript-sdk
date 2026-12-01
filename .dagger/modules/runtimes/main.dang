@@ -65,7 +65,11 @@ type Runtimes {
   """
   entrypointErrorTextCheck(ws: Workspace!): Void @check {
     let path = fixtures + "/node"
-    let installed = typescriptSdk(legacyRuntime: false, skipGenerateFilename: "")
+    # globalClient because fixtures/node is shared with nodeRunsCheck, which
+    # generates it as a `[runtime]` module — a layout that can only resolve
+    # @dagger.io/dagger, so the fixture's source imports the facade. The split
+    # shape is covered by the fixtures only an entrypoint check owns.
+    let installed = typescriptSdk(legacyRuntime: false, globalClient: true, skipGenerateFilename: "")
       .generateScope(ws.withWorkdir(path), isModule: true, name: "runtime-node", clients: [])
       .withWorkdir(".")
       .withModule(path, name: "runtime-node")
@@ -108,7 +112,10 @@ type Runtimes {
   let assertFailureReruns(ws: Workspace!, runtime: String!, objectName: String!): Void {
     let path = fixtures + "/" + runtime
     let name = "runtime-" + runtime
-    let installed = typescriptSdk(legacyRuntime: false, skipGenerateFilename: "")
+    # globalClient for the same reason as entrypointErrorTextCheck: all three
+    # fixtures are shared with the `[runtime]` runs-checks, so their source
+    # imports the facade.
+    let installed = typescriptSdk(legacyRuntime: false, globalClient: true, skipGenerateFilename: "")
       .generateScope(ws.withWorkdir(path), isModule: true, name: name, clients: [])
       .withWorkdir(".")
       .withModule(path, name: name)

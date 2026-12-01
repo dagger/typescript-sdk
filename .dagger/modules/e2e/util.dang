@@ -123,11 +123,12 @@ type Gen {
   empty template constructs the SDK with them — which is exactly what the engine
   does with a scope's effective settings.
 
-  `legacyRuntime` is the one that does not follow the SDK's own default. These
-  checks were written against the `[runtime]` layout — sdk/ as the package, a
-  committed __dagger.entrypoint.ts — and assert it by path, so they pin the
-  path they describe rather than silently moving to the other one. A check
-  covering the entrypoint passes `legacyRuntime: false` and says so.
+  `legacyRuntime`, `noRemoteCoreLib` and `globalClient` are the ones that do not
+  follow the SDK's own defaults. These checks were written against the
+  `[runtime]` layout — sdk/ as the package, a committed __dagger.entrypoint.ts,
+  the vendored bundle — and assert it by path, so they pin the shape they
+  describe rather than silently moving to the other one when a default flips. A
+  check covering the other shape passes the setting and says so.
   """
   let scope(
     ws: Workspace!,
@@ -141,7 +142,7 @@ type Gen {
     baseImage: String! = "",
     legacyRuntime: Boolean! = true,
     targetVersion: String! = "",
-    remoteCoreLib: Boolean! = false,
+    noRemoteCoreLib: Boolean! = true,
     globalClient: Boolean! = false,
   ): Changeset! {
     typescriptSdk(
@@ -151,7 +152,7 @@ type Gen {
       baseImage: baseImage,
       legacyRuntime: legacyRuntime,
       targetVersion: targetVersion,
-      remoteCoreLib: remoteCoreLib,
+      noRemoteCoreLib: noRemoteCoreLib,
       globalClient: globalClient,
       # The fixtures carry the skip marker so `dagger generate` writes nothing
       # into them. These checks are the reason they exist, so they opt out of it

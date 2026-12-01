@@ -1,4 +1,4 @@
-import { object, func, check } from "@dagger.io/dagger"
+import { object, func, check } from "@dagger.io/module"
 
 @object()
 export class RuntimeDeclaredBun {

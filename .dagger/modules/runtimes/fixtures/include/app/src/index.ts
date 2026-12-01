@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 
-import { check, func, object } from "@dagger.io/dagger"
+import { check, func, object } from "@dagger.io/module"
 
 import { greeting, Greeting } from "../../shared/greet.js"
 

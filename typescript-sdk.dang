@@ -68,42 +68,63 @@ type TypescriptSdk {
   legacyRuntime: Boolean! = false
 
   """
-  Resolve the library from a registry instead of carrying it.
+  Carry the library in the scope instead of resolving it from a registry.
 
-  A scope's clients/dagger is the prebuilt bundle today: ~5MB of core.js and
-  its declarations, vendored per scope. Set this and it becomes the facade's
-  own four source files, depending on the published @dagger.io/{core,module,
-  telemetry} — which is the same package surface, a hundredth of the size, and
-  shared between scopes by the resolver rather than copied.
+  Unset — the default — a scope's clients/dagger is the facade's own source and
+  manifest over the published @dagger.io/{core,session,connect,module,telemetry},
+  and its generated files name those packages directly. Set this and the scope
+  carries the prebuilt bundle instead: ~5MB of core.js and its declarations,
+  plus the bindings generated here, copied per scope rather than shared between
+  them by the resolver.
 
-  Off by default, and deliberately: the versions pinned are the ones this
-  bundle was built against, so an engine whose core was never published has
-  nothing to resolve. Until that has an answer, carrying the bundle is the only
-  thing that always works. See design/package-split.md, step 5.
+  Spelled as the opt-out because the registry is the case that works: the pins
+  used to point at nothing — an engine release whose core was never published
+  leaves a scope naming a version no registry has — and dagger/dagger publishes
+  @dagger.io/core per release as of v1.0.0-beta.31. Carrying the bundle is for a
+  pairing older than that handover; beta.26, beta.27, beta.29 and beta.30 have
+  no core on npm. See design/package-split.md, step 5.
+
+  Implied by a legacy `[runtime]` module, which can only carry the library: see
+  `registryLib`.
   """
-  remoteCoreLib: Boolean! = false
+  noRemoteCoreLib: Boolean! = false
 
   """
   Generate the aggregated `@dagger.io/dagger` client as well.
 
-  Without it a scope imports what it uses: `dag` and the core types from
-  `@dagger.io/core`, the decorators from `@dagger.io/module`, each dependency
-  from `@dagger.io/<name>`. With it, a scope also gets `clients/dagger` — a
-  facade re-exporting all of them — and `compat.gen.ts`, which re-attaches every
-  client's root fields to the core `dag` so pre-1.0 `dag.<module>()` keeps
-  working.
+  Without it — the default — a scope imports what it uses: `dag` and the core
+  types from `@dagger.io/core`, the decorators from `@dagger.io/module`, each
+  dependency from `@dagger.io/<name>`. With it, a scope also gets
+  `clients/dagger` — a facade re-exporting all of them — and `compat.gen.ts`,
+  which re-attaches every client's root fields to the core `dag` so pre-1.0
+  `dag.<module>()` keeps working. That pairing is what it is for: a module
+  written before 1.0 generates unchanged under
+  `noRemoteCoreLib` + `globalClient`.
 
-  Implied when `remoteCoreLib` is off, because then the facade *is* the library:
-  it carries the bundle, and there is nothing published to import instead.
+  Implied wherever the library is carried rather than resolved — by
+  `noRemoteCoreLib`, and by a legacy `[runtime]` module, which carries it either
+  way. The bundle is not published one package per layer, so a carried scope has
+  nothing for `@dagger.io/core` or `@dagger.io/module` to resolve to and the
+  facade has to be the library. See `registryLib`.
   """
   globalClient: Boolean! = false
+
+  """
+  Whether the library actually comes from a registry: the default, unless the
+  scope asked to carry it or the embedded `[runtime]` layout leaves no choice.
+  sdk/ is the one directory that runtime mounts into node_modules and it cannot
+  be told to mount another, so a legacy module's library has to sit inside it.
+  """
+  let registryLib: Boolean! {
+    (noRemoteCoreLib == false) and (legacyRuntime == false)
+  }
 
   """
   Whether this scope gets the aggregated client, which is the setting unless
   there is no alternative to it.
   """
   let aggregatedClient: Boolean! {
-    globalClient or (remoteCoreLib == false)
+    globalClient or (registryLib == false)
   }
 
   """
@@ -636,14 +657,14 @@ type TypescriptSdk {
   bundle plus the scope's own core bindings, completed into a real npm package.
   Every scope carries its own copy — one resolution context, one core — and
   every other package in the scope's clients/ depends on it by file:../dagger.
-  It stands in for a published @dagger.io/dagger. With `remoteCoreLib` it is
+  It stands in for a published @dagger.io/dagger. On a `registryLib` scope it is
   instead the facade's own source over the published layers — the bundle's
   facade/, assembled by the packager so the surface cannot drift from what the
   library exports — and the bindings are not copied in at all, because
   @dagger.io/core carries them.
   """
   let corePackage(bindings: Directory!): Directory! {
-    if (remoteCoreLib) {
+    if (registryLib) {
       tsBundle.directory("facade")
     } else {
       moduleSdkDirectory(bindings).withNewFile("package.json", corePackageJSON)
@@ -1711,7 +1732,7 @@ type TypescriptSdk {
   }
 
   """
-  The same set for a remoteCoreLib scope: the facade's source instead of the
+  The same set for a `registryLib` scope: the facade's source instead of the
   bundle. Two files, not three — `connection` moved into @dagger.io/connect, so
   the facade imports it rather than carrying it.
   """
@@ -1773,7 +1794,7 @@ type TypescriptSdk {
         "--clients-dir", clientsDir,
         "--core-file", "/core.ts",
       ]
-        + (if (remoteCoreLib) { ["--remote-core-lib"] } else { [] })
+        + (if (registryLib) { ["--remote-core-lib"] } else { [] })
         + splitClientArgs + clientMetaArgs + layoutArgs)
       .directory("/out")
   }
@@ -2164,7 +2185,7 @@ type TypescriptSdk {
         "--base-image", image,
         "--client-version", bundleEngineVersion,
       ]
-        + (if (remoteCoreLib) { ["--remote-core-lib"] } else { [] })
+        + (if (registryLib) { ["--remote-core-lib"] } else { [] })
         + splitRuntimeArgs
         + includes.reduce([]) { acc, path => acc + ["--include", path] })
       .file("/out/entrypoint/main.dang")
@@ -2348,14 +2369,14 @@ type TypescriptSdk {
       # is published, without regenerating, can get bindings ahead of the API its
       # manifest asks the engine to serve. `generate:up-to-date` is what catches
       # a scope left stale that long.
-      # On `remoteCoreLib`, not `aggregatedClient`: these have to be in the map
+      # On `registryLib`, not `aggregatedClient`: these have to be in the map
       # whenever the library comes from a registry, because *something* imports
       # them either way. Without a facade it is the module's own files; with one
       # it is the facade, whose telemetry.ts re-exports @dagger.io/telemetry and
       # whose index.ts re-exports the other four. node and bun resolve those
       # through the facade's package.json, so only Deno notices — it failed with
       # `Relative import path "@dagger.io/telemetry" not prefixed with /`.
-      let denoLibraryAliases = if (remoteCoreLib == false) {
+      let denoLibraryAliases = if (registryLib == false) {
         []
       } else {
         ["core", "session", "connect", "module", "telemetry"].map { layer =>
@@ -2373,7 +2394,7 @@ type TypescriptSdk {
       # package.json the way node and bun do. Written through the plain
       # `imports` key rather than as a @dagger.io/* alias, which is why it is a
       # separate exec below.
-      let denoExtraAliases = if (aggregatedClient and remoteCoreLib) {
+      let denoExtraAliases = if (aggregatedClient and registryLib) {
         ["graphql-request=npm:graphql-request@" + facadeDepPin("graphql-request")]
       } else {
         []
@@ -2646,9 +2667,9 @@ type TypescriptSdk {
     # A library package is recognised by the three files both of its shapes
     # carry, not by a client.gen.ts beside it. Inferring it from the client
     # meant that a directory which stopped carrying one stopped being owned at
-    # all — which is exactly what remoteCoreLib and globalClient do to
-    # clients/dagger — so 4.6MB of core.js and core.d.ts survived turning
-    # remoteCoreLib on, and the facade survived turning globalClient off. Both
+    # all — which is exactly what dropping `noRemoteCoreLib` and `globalClient`
+    # do to clients/dagger — so 4.6MB of core.js and core.d.ts survived moving
+    # to a registry, and the facade survived turning globalClient off. Both
     # are most of what those settings exist to shed.
     #
     # Either the weighed directory is the package (a module's sdk/, a legacy
@@ -3120,15 +3141,15 @@ type TypescriptSdk {
   placeholder npm requires for a file: dependency to resolve at all.
   """
   let clientPackageJSON(name: String!, modules: [String!]!): String! {
-    # With remoteCoreLib a client is an independent package: it names the
+    # On a `registryLib` scope a client is an independent package: it names the
     # published packages it imports rather than reaching the scope's local
     # facade by path. Both, because the two halves of its runtime live apart —
     # `Context` and `BaseClient` in session, `dag` and every core type in core.
     # Siblings stay relative either way: they are generated beside it, and no
     # registry has them.
-    # On `aggregatedClient`, not `remoteCoreLib`: what a client *imports* follows
+    # On `aggregatedClient`, not `registryLib`: what a client *imports* follows
     # whether a facade exists, so what it *declares* has to follow the same thing
-    # or the two disagree. With remoteCoreLib and globalClient together they did:
+    # or the two disagree. With a registry scope and globalClient together they did:
     # the client imported @dagger.io/dagger and declared core and session
     # instead. node and bun hid it by hoisting the module's own facade
     # dependency; Deno would have refused it.
