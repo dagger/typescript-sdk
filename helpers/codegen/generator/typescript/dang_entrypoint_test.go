@@ -107,7 +107,7 @@ func TestGenerateDangEntrypointRuntimes(t *testing.T) {
 		{
 			runtime: "node",
 			image:   "node:24.13.1-alpine@sha256:",
-			exec:    `["tsx", "--no-deprecation", "--tsconfig", "tsconfig.json", "entrypoint/__dagger.dispatch.ts", "engine-call", "/dagger/result.json"]`,
+			exec:    `["node", "--no-deprecation", "--enable-source-maps", "entrypoint/__dagger.dispatch.mjs", "engine-call", "/dagger/result.json"]`,
 		},
 		{
 			runtime: "bun",
@@ -142,12 +142,16 @@ func TestGenerateDangEntrypointRuntimes(t *testing.T) {
 			// (clients/dagger), never folded into node_modules by the recipe.
 			require.NotContains(t, got, `withDirectory("@dagger.io/dagger"`)
 
-			// tsx is a node-only loader, installed because a generated entrypoint
-			// has no engine image to mount it out of.
+			// esbuild is node-only — bun and deno run TypeScript themselves —
+			// and is installed because a generated entrypoint has no engine
+			// image to mount a loader out of. Node runs the bundle it writes,
+			// so only node's recipe carries a bundle step at all.
 			if tc.runtime == "node" {
-				require.Contains(t, got, `"npm", "install", "-g", "tsx@`)
+				require.Contains(t, got, `"npm", "install", "-g", "esbuild@`)
+				require.Contains(t, got, `.withExec(["esbuild", "entrypoint/__dagger.dispatch.ts", "--bundle"`)
 			} else {
-				require.NotContains(t, got, "tsx@")
+				require.NotContains(t, got, "esbuild")
+				require.NotContains(t, got, ".mjs")
 			}
 		})
 	}
@@ -343,7 +347,7 @@ func TestGenerateDangEntrypointInstallNotKeyedByModule(t *testing.T) {
 
 	for _, exec := range []string{
 		`withExec(["apk", "add", "--no-cache", "ca-certificates"], disableDaggerInDagger: true)`,
-		`withExec(["npm", "install", "-g", "tsx@`,
+		`withExec(["npm", "install", "-g", "esbuild@`,
 		`withExec(["npm", "install", "--omit=dev"], disableDaggerInDagger: true)`,
 	} {
 		require.Contains(t, got, exec)
@@ -693,7 +697,7 @@ func TestGenerateDangEntrypointRaisesDispatchErrors(t *testing.T) {
 
 	require.Contains(t, got, strings.Join([]string{
 		`    let result = installed`,
-		`      .withExec(["tsx", "--no-deprecation", "--tsconfig", "tsconfig.json", "entrypoint/__dagger.dispatch.ts", "engine-call", "/dagger/result.json"], stdin: request)`,
+		`      .withExec(["node", "--no-deprecation", "--enable-source-maps", "entrypoint/__dagger.dispatch.mjs", "engine-call", "/dagger/result.json"], stdin: request)`,
 		`      .file("/dagger/result.json")`,
 		`      .contents rescue {`,
 		`        err: GraphQLError! => raiseFunctionError(err)`,

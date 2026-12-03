@@ -270,7 +270,8 @@ type DangEntrypointGeneratorConfig struct {
 	// directory. Defaults to "entrypoint/__dagger.dispatch.ts".
 	DispatchFile string
 
-	// TSConfigPath is the tsconfig tsx loads, relative to the module directory.
+	// TSConfigPath is the tsconfig the bundle is built with, relative to the
+	// module directory.
 	// Node only; defaults to "tsconfig.json".
 	TSConfigPath string
 
