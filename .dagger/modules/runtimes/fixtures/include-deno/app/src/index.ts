@@ -1,4 +1,4 @@
-import { check, func, object } from "@dagger.io/dagger"
+import { check, func, object } from "@dagger.io/module"
 
 // Through the deno.json import map, which is a Deno module's only alias
 // mechanism: nothing in this file names a path outside the module.

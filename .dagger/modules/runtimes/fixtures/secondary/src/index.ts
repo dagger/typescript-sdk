@@ -1,4 +1,4 @@
-import { object, func, check } from "@dagger.io/dagger"
+import { object, func, check } from "@dagger.io/module"
 
 /**
  * A value object the main object constructs, with a TypeScript constructor of

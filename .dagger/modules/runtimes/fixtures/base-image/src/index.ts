@@ -1,4 +1,4 @@
-import { object, func, check } from "@dagger.io/dagger"
+import { object, func, check } from "@dagger.io/module"
 
 const pinnedMajor = "22"
 

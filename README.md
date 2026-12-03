@@ -89,8 +89,8 @@ client add`, and are persisted per scope in `dagger.toml`:
 | `packageManager` | `--package-manager` | unset |
 | `baseImage` | `--base-image` | unset |
 | `legacyRuntime` | `--legacy-runtime` | `false` (the module declares an `[entrypoint]`) |
-| `remoteCoreLib` | `--remote-core-lib` | `false` (the library is vendored into the scope) |
-| `globalClient` | `--global-client` | `false`, and implied while `remoteCoreLib` is off |
+| `noRemoteCoreLib` | `--no-remote-core-lib` | `false` (the layers resolve from npm); set it to carry the bundle in the scope. Implied by `legacyRuntime` |
+| `globalClient` | `--global-client` | `false`, and implied wherever the library is carried — `noRemoteCoreLib`, or `legacyRuntime` |
 | `targetVersion` | `--target-version` | unset (the release this SDK targets, the only one it accepts) |
 
 ```sh
@@ -279,37 +279,46 @@ get one — a Deno project through `deno.json`'s `imports`, and `legacyRuntime`
 through tsconfig `paths` into `sdk/`, which holds the clients as well as the
 library.
 
-### What `@dagger.io/dagger` is
+### Which packages a module imports
 
-It is an aggregate of the published layers: `@dagger.io/core` for the bindings
-and the engine API, plus `session`, `connect`, `module` and `telemetry`. Two
-settings move a scope off it.
-
-`remoteCoreLib` resolves those layers from npm instead of vendoring ~5MB of
-bundled library into `clients/dagger/`. `globalClient` then decides whether the
-scope still gets `@dagger.io/dagger` on top as a facade re-exporting them —
-without it, a scope imports each package by the name that owns what it uses:
+The published layers, by the name that owns what it uses:
 
 ```ts
 import { dag, Container } from "@dagger.io/core"
 import { object, func } from "@dagger.io/module"
 ```
 
-`globalClient` has no effect while `remoteCoreLib` is off, because then the
-facade *is* the library — it carries the bundle, and there is nothing published
-to import instead.
+`@dagger.io/core` carries the bindings and the engine API, `@dagger.io/module`
+the decorators, `@dagger.io/<name>` each dependency, and `session`, `connect`
+and `telemetry` the runtime beneath them. A module declares the ones it reaches
+in its own `package.json`; the scope resolves them from npm.
 
-`@dagger.io/core` is published from dagger/dagger, whose bindings still style
-enum keys and options types locally (`NetworkProtocol.Tcp`, `ClientHttpOpts`).
-The vendored core this SDK generates takes the engine's styling
-(`NetworkProtocol.TCP`, `ClientHTTPOpts`), so code using those names does not
-compile unchanged across a `remoteCoreLib` switch until the published core
-catches up.
+`@dagger.io/dagger` is the compatibility facade over all of them, and that is
+all it is. `globalClient` adds it, together with `compat.gen.ts`, which
+re-attaches every client's root fields to the core `dag` so pre-1.0
+`dag.<dep>()` keeps resolving. Two settings decide what a scope gets:
+`noRemoteCoreLib` vendors ~5MB of bundled library into `clients/dagger/` instead
+of resolving the layers, and `globalClient` puts the facade on top. Both are off
+by default.
 
-`dag.<dep>()`, the pre-1.0 way of reaching a dependency through the core client,
-exists only with the facade, and is deprecated where it exists. A scope without
-one reaches each dependency through that dependency's own client, which is the
-thing deprecating it.
+`globalClient` has no effect wherever the library is carried rather than
+resolved, because then the facade *is* the library — it carries the bundle, and
+there is nothing published to import instead. That is `noRemoteCoreLib`, and
+it is also every legacy `[runtime]` module: `sdk/` is the one directory that
+runtime mounts into `node_modules`, so the library has to sit inside it and
+`noRemoteCoreLib` is the only shape it has.
+
+`@dagger.io/core` is published from dagger/dagger, which renders its bindings by
+calling this repo's codegen — so they take the engine's identifier styling
+(`NetworkProtocol.TCP`, `ClientHTTPOpts`), the same names the vendored core
+renders. The two were spelled differently while the published core predated that,
+which is why the switch used to break source; checked name for name against
+`@dagger.io/core@1.0.0-beta.31`, it no longer does.
+
+`dag.<dep>()` is deprecated where it exists: a module reaches each dependency
+through that dependency's own client, which is the thing deprecating it. A
+module still written the old way regenerates without the shim that made it work,
+so it either moves to the dependency's client or sets `globalClient`.
 
 A standalone client scope renders the same client files as a module, packaged
 as real npm packages under the scope:
@@ -318,8 +327,8 @@ as real npm packages under the scope:
 <scope>/
   package.json     yours; gains a file: dependency on each package below
   clients/
-    dagger/        the @dagger.io/dagger library; the vendored bundle, or
-                   just a facade over the published layers under remoteCoreLib
+    dagger/        the @dagger.io/dagger library; a facade over the published
+                   layers, or the vendored bundle under noRemoteCoreLib
     <module>/      one package per target, named @dagger.io/<module>
 ```
 
@@ -352,13 +361,14 @@ dagger run -- npx -y tsx main.ts
 ```
 
 The `--` is needed: `dagger run` parses flags after the command, so `-y` would
-be read as its own. And it is `tsx` rather than `node` because the vendored
-library ships `.ts` sources with `.js` import specifiers, which plain
-`node main.ts` rejects with `ERR_MODULE_NOT_FOUND`. Under `remoteCoreLib` it
-arrives built, so `node --experimental-strip-types main.ts` is enough.
+be read as its own. `node --experimental-strip-types main.ts` is enough while
+the layers come from npm, because they arrive built; `tsx` is what a scope
+under `noRemoteCoreLib` needs, since the vendored library ships `.ts` sources
+with `.js` import specifiers and plain `node main.ts` rejects those with
+`ERR_MODULE_NOT_FOUND`.
 
-No path aliases — plain package resolution, against the vendored offline tree
-by default, or against the published layers under `remoteCoreLib`.
+No path aliases — plain package resolution, against the published layers by
+default, or against the vendored offline tree under `noRemoteCoreLib`.
 
 A Deno project — one with a `deno.json` — is wired through its import map
 instead: `@dagger.io/dagger` and each `@dagger.io/<module>` land in `deno.json`'s

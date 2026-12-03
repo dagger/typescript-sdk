@@ -80,8 +80,8 @@ failure when a standalone script is missing it.
 | Consumer | Today | After |
 |---|---|---|
 | Generated client package | whole bundle + its own generated `client.gen.ts` | `@dagger.io/session` + `@dagger.io/core` |
-| Module (user source) | whole bundle, per scope | `@dagger.io/dagger` facade — **imports unchanged** |
-| Standalone script | whole bundle | `@dagger.io/dagger` facade — unchanged |
+| Module (user source) | whole bundle, per scope | `@dagger.io/core` + `@dagger.io/module`, plus `@dagger.io/<dep>` per dependency — all declared in its own manifest |
+| Standalone script | whole bundle | `@dagger.io/dagger` facade — a client-only scope keeps one either way |
 
 **deno refuses an undeclared transitive dependency.** `Import "@dagger.io/session"
 not a dependency` — even when the resolver has installed it, where node and bun
@@ -90,9 +90,27 @@ description: a generated client that imports both `core` and `session` has to
 *declare* both, and cannot lean on `core` pulling `session` in. Measured while
 making `published-layers-check` prove the transitive pull.
 
-**Users never type `@dagger.io/core` or `@dagger.io/module`** (decided).
-`@dagger.io/dagger` stays the user-facing name permanently. The default template
-never changes.
+**The layer packages are the user-facing names.** A module imports
+`@dagger.io/core` for `dag` and the core types, `@dagger.io/module` for the
+decorators, and `@dagger.io/<name>` for each dependency — the same names the
+generated clients use, declared in the module's own manifest. That is the point
+of splitting: the packages exist to be used, not to hide behind one aggregate.
+The default template renders those imports; `templates/default/src/index.ts.tmpl`
+branches on the setting.
+
+`@dagger.io/dagger` is the **compatibility facade**, and that is all it is. It
+re-exports the layers and, with `compat.gen.ts`, re-attaches every client's root
+fields to the core `dag` so pre-1.0 `dag.<dep>()` keeps resolving. A module
+written before the split generates unchanged under `noRemoteCoreLib` +
+`globalClient`, which is the migration path rather than the destination. The one
+place it is not optional is a client-only scope: `clientDirectory` writes the
+facade and the scope manifest links it regardless of the setting, so a
+standalone script still imports `@dagger.io/dagger`.
+
+An earlier revision of this page had it the other way round — "users never type
+`@dagger.io/core` or `@dagger.io/module`", with the facade as the permanent
+user-facing name. That was never the intent and is struck here rather than
+carried forward.
 
 A generated client's closure drops the introspector, the TypeScript compiler and
 the otel SDK. **Splitting forces honest manifests**, and that turned out to be worth
@@ -907,8 +925,8 @@ and the pre-v1 tree gets moved for nothing.
 *Then back here:*
 
 5. **Switch generation**: `clients/dagger` → registry ranges, with the
-   local-generation fallback for dev engines. *Available, off by default:* the
-   `remoteCoreLib` setting makes a scope's `clients/dagger` the facade's own
+   local-generation fallback for dev engines. **Done:** the
+   `noRemoteCoreLib` opt-out leaves a scope's `clients/dagger` the facade's own
    source over published `@dagger.io/{core,module,telemetry}` instead of ~5MB of
    vendored `core.js` — 16K against 5.2M, measured on a generated module that
    installs and runs. The facade source and its manifest come out of
@@ -930,7 +948,7 @@ and the pre-v1 tree gets moved for nothing.
    also gets `clients/dagger` and `compat.gen.ts`; without it a scope imports
    `dag` and the core types from `@dagger.io/core`, the decorators from
    `@dagger.io/module`, each dependency from `@dagger.io/<name>`, and declares
-   all five layers in its own `package.json`. It is implied when `remoteCoreLib`
+   all five layers in its own `package.json`. It is implied when `noRemoteCoreLib`
    is off, because then the facade *is* the library. A Deno scope drops it too, with
    one difference: its imports resolve through `deno.json`, so the five packages
    are named there as `npm:` specifiers. core is `~<engine>` rather than the
@@ -940,11 +958,45 @@ and the pre-v1 tree gets moved for nothing.
    engine's core, which is the cost. `e2e:generate/global-client-check` holds
    all of it.
 
-   It stays opt-in because the fallback is the unsolved half. The pins are what
-   this bundle was built against, so an engine whose `core` was never published
-   has nothing to resolve, and there is no check for that short of asking a
-   registry. Carrying the bundle is the only thing that always works, so it
-   remains the default. `e2e:generate/remote-core-lib-check` holds both shapes.
+   **Now the default.** It stayed opt-in for as long as the fallback was the
+   unsolved half: the pins are what this bundle was built against, so an engine
+   whose `core` was never published left a scope naming a version no registry
+   had, and there is no check for that short of asking one. dagger/dagger
+   publishes `@dagger.io/core` from its release pipeline as of `v1.0.0-beta.31`,
+   so every pairing from there on has a core to resolve and the registry is the
+   case that always works. The bundle is the fallback now, for a pairing older
+   than the handover — beta.26, beta.27, beta.29 and beta.30 have no core on
+   npm, so a scope pinned to one of those has to carry it.
+
+   **`globalClient` stays off, which is what finally makes the layers the names
+   a module uses.** `aggregatedClient` is `globalClient or (registryLib ==
+   false)`, so dropping the bundle drops an entrypoint module's facade and
+   compat shim with it: it imports `dag` and the core types from
+   `@dagger.io/core`, the decorators from `@dagger.io/module` and each
+   dependency from `@dagger.io/<name>`, and declares all five layers itself.
+   That is the shape this page was written to reach — see "Who installs what".
+   `dag.<dep>()` goes with the shim, so a module still written that way either
+   reaches the dependency through its own client or sets `globalClient` and
+   keeps generating as before.
+
+   **The legacy `[runtime]` layout is exempt, and has to be.** `sdk/` is the one
+   directory that runtime mounts into `node_modules` and it cannot be told to
+   mount another, so a legacy module carries the library whatever
+   `noRemoteCoreLib` says — which means there is nothing published for its
+   generated files to name. Flipping the default without this made all three of
+   `runtimes:{node,bun,deno}-runs-check` fail at module load: bun with `Cannot
+   find module '@dagger.io/session' from sdk/loader.gen.ts`, deno with
+   `@dagger.io/dagger/telemetry ... not in import map`. `registryLib` is
+   `(noRemoteCoreLib == false) and (legacyRuntime == false)`, and every
+   behavioural read goes through it rather than through the setting. The
+   combination was never covered before, because the `e2e` harness defaults
+   `legacyRuntime: true` while every check asking for the registry shape also
+   passes `legacyRuntime: false`.
+
+   `e2e:generate/remote-core-lib-check` holds both shapes. The `e2e` harness
+   pins `noRemoteCoreLib: true` and `globalClient: false` in `Gen.scope`, the way
+   it already pins `legacyRuntime: true`, so the ~100 checks written against the
+   vendored layout keep asserting the shape they describe.
 6. **Shed the bundle.** `core.js` stops shipping; only the introspector remains.
 
 ## What I did not verify

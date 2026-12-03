@@ -2181,7 +2181,7 @@ type GenerateChecks {
   Without the aggregated client a scope imports each package by its own name,
   and with `globalClient` it gets the facade and the compat shim back.
 
-  The default is the interesting half: no clients/dagger at all, no
+  The split half is the interesting one: no clients/dagger at all, no
   compat.gen.ts, and every generated file naming the package that owns what it
   imports — the dispatcher taking Context from session, connection from connect,
   getRegisteredClass from module, the core namespace from core. The module's own
@@ -2195,11 +2195,11 @@ type GenerateChecks {
 
     let split = Gen.scope(
       ws, splitPath, "no-global-client",
-      template: "empty", legacyRuntime: false, remoteCoreLib: true, clients: clients,
+      template: "empty", legacyRuntime: false, noRemoteCoreLib: false, clients: clients,
     )
     let global = Gen.scope(
       ws, globalPath, "with-global-client",
-      template: "empty", legacyRuntime: false, remoteCoreLib: true, globalClient: true,
+      template: "empty", legacyRuntime: false, noRemoteCoreLib: false, globalClient: true,
       clients: clients,
     )
 
@@ -2280,7 +2280,7 @@ type GenerateChecks {
     )
 
     # What a client imports and what it declares have to agree. They did not:
-    # with remoteCoreLib and globalClient together the client imported the
+    # with a registry scope and globalClient together the client imported the
     # facade and declared core and session, which node and bun hide by hoisting
     # and Deno refuses.
     let globalTree = ws.withChanges(global).directory("/" + globalPath)
@@ -2302,7 +2302,7 @@ type GenerateChecks {
     let denoPath = fixtures.out + "/no-global-client-deno"
     let deno = Gen.scope(
       ws, denoPath, "no-global-client-deno",
-      template: "empty", legacyRuntime: false, remoteCoreLib: true, runtime: "deno",
+      template: "empty", legacyRuntime: false, noRemoteCoreLib: false, runtime: "deno",
     )
     let denoConfig = ws.withChanges(deno).directory("/" + denoPath).file("deno.json").contents
     ["core", "session", "connect", "module", "telemetry"].each { layer =>
@@ -2333,7 +2333,7 @@ type GenerateChecks {
     let denoGlobalPath = fixtures.out + "/global-client-deno"
     let denoGlobal = Gen.scope(
       ws, denoGlobalPath, "global-client-deno",
-      template: "empty", legacyRuntime: false, remoteCoreLib: true,
+      template: "empty", legacyRuntime: false, noRemoteCoreLib: false,
       globalClient: true, runtime: "deno",
     )
     let denoGlobalConfig = ws.withChanges(denoGlobal).directory("/" + denoGlobalPath).file("deno.json").contents
@@ -2359,7 +2359,7 @@ type GenerateChecks {
   }
 
   """
-  Turning `remoteCoreLib` on takes the bundle the scope was carrying, and
+  Dropping `noRemoteCoreLib` takes the bundle the scope was carrying, and
   turning `globalClient` off takes the facade that replaced it.
 
   Shedding what the scope holds is most of why either setting exists, and
@@ -2388,14 +2388,14 @@ type GenerateChecks {
 
     let flipped = Gen.scope(
       carried, path, name,
-      template: "empty", legacyRuntime: false, remoteCoreLib: true, globalClient: true,
+      template: "empty", legacyRuntime: false, noRemoteCoreLib: false, globalClient: true,
     )
     let facade = carried.withChanges(flipped)
     let flippedTree = facade.directory("/" + path)
     ["core.js", "core.d.ts"].each { file =>
       Asserts.assert(
         flippedTree.exists("clients/dagger/" + file) == false,
-        "turning remoteCoreLib on should take clients/dagger/" + file +
+        "moving to the registry should take clients/dagger/" + file +
           ", got removed [" + flipped.removedPaths.join(", ") + "]",
       )
     }
@@ -2415,7 +2415,7 @@ type GenerateChecks {
       .withNewFile("/" + path + "/clients/dagger/core.d.ts", "export {}\n")
     let cleared = Gen.scope(
       stuck, path, name,
-      template: "empty", legacyRuntime: false, remoteCoreLib: true, globalClient: true,
+      template: "empty", legacyRuntime: false, noRemoteCoreLib: false, globalClient: true,
     )
     ["core.js", "core.d.ts"].each { file =>
       Asserts.assert(
@@ -2425,7 +2425,7 @@ type GenerateChecks {
       )
     }
 
-    let dropped = Gen.scope(facade, path, name, template: "empty", legacyRuntime: false, remoteCoreLib: true)
+    let dropped = Gen.scope(facade, path, name, template: "empty", legacyRuntime: false, noRemoteCoreLib: false)
     Asserts.assert(
       facade.withChanges(dropped).directory("/" + path).exists("clients/dagger") == false,
       "turning globalClient off should take the facade with it, got removed [" +
@@ -2436,31 +2436,34 @@ type GenerateChecks {
   }
 
   """
-  With `remoteCoreLib`, a scope's clients/dagger is the facade's source over the
+  By default a scope's clients/dagger is the facade's source over the
   published packages instead of the vendored bundle.
 
   The bundle is ~5MB of core.js and declarations, copied per scope. This asserts
-  the opt-in writes the other shape: four source files, a manifest pinning the
+  the default writes the other shape: four source files, a manifest pinning the
   versions this bundle was built against, and no bundle at all — plus that the
   entrypoint stops demanding files that are correctly absent, which is the part
   that would refuse to run an otherwise valid module.
 
-  The default is asserted alongside, because the whole point of the setting is
-  that nothing moves until someone asks.
+  The opt-out is asserted alongside, because carrying the bundle is still what a
+  pairing older than dagger/dagger's core handover has to fall back on.
   """
   remoteCoreLibCheck(ws: Workspace!): Void @check {
     let remotePath = fixtures.out + "/remote-core-lib"
-    let bundledPath = fixtures.out + "/remote-core-lib-default"
+    let bundledPath = fixtures.out + "/remote-core-lib-bundled"
 
     # globalClient because this is about what the facade *contains*; whether a
     # scope gets one at all is globalClientCheck's question.
     let remote = Gen.scope(
       ws, remotePath, "remote-core-lib",
-      legacyRuntime: false, remoteCoreLib: true, globalClient: true,
+      legacyRuntime: false, noRemoteCoreLib: false, globalClient: true,
     )
-    let bundled = Gen.scope(ws, bundledPath, "remote-core-lib-default", legacyRuntime: false)
+    let bundled = Gen.scope(
+      ws, bundledPath, "remote-core-lib-bundled",
+      legacyRuntime: false, noRemoteCoreLib: true,
+    )
 
-    # The default, unchanged: still the vendored bundle.
+    # The opt-out: still the vendored bundle.
     Asserts.added(bundled, bundledPath + "/clients/dagger/core.js")
     Asserts.added(bundled, bundledPath + "/clients/dagger/client.gen.ts")
 

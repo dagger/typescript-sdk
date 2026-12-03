@@ -2,7 +2,8 @@
  * Declarations whose schema names differ between the engine's naming rules
  * and the legacy strcase rules, called through the module's own interface.
  */
-import { Context, object, func, check } from "@dagger.io/dagger"
+import { Context } from "@dagger.io/session"
+import { object, func, check } from "@dagger.io/module"
 
 /**
  * NamingAppHttpFetcher by the strcase rules and NamingAppHTTPFetcher by the

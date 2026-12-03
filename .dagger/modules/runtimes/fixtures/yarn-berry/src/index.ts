@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 
-import { check, func, object } from "@dagger.io/dagger"
+import { check, func, object } from "@dagger.io/module"
 
 @object()
 export class RuntimeYarnBerry {
