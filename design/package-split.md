@@ -135,6 +135,17 @@ The estimate all this replaces said "roughly half the weight is otel"; it is clo
 to 60%, and the otel closure alone is over three times the size of everything a
 client actually needs.
 
+**`telemetry`'s own closure has since dropped to 41 MB and 15 packages**, by
+building the tracer provider rather than taking `@opentelemetry/sdk-node`. That
+wrapper is where the weight was: it wires a metrics and a logs pipeline this SDK
+emits nothing to, and reaches every exporter and propagator it could be asked
+for, gRPC and protobuf included. `init.ts` uses the `NodeTracerProvider` NodeSDK
+would have built for traces, with the resource NodeSDK composes. A module call
+pays for this closure whatever else it does — `@dagger.io/connect` imports the
+layer, so the dispatcher's bundle carries it — and that bundle went from 5.81 MB
+to 3.15 MB, 164ms to 123ms of load. `bundle/core.js`, 4.20 MB to 2.17 MB, is the
+same saving for a scope that embeds the bundle instead of installing the layers.
+
 **npm refused today's manifest — fixed.** The measurement needed
 `--legacy-peer-deps` to run at all: `graphql-request@7.4.0` declares
 `peer graphql@"14 - 16"` and the library declared `graphql@^17.0.1`. bun and yarn
@@ -887,7 +898,7 @@ and the pre-v1 tree gets moved for nothing.
    |---|---|
    | `@dagger.io/session` | `@opentelemetry/api`, `adm-zip`, `env-paths`, `execa`, `graphql-request`, `node-color-log`, `node-fetch`, `tar` |
    | `@dagger.io/module` | `@dagger.io/session`, `reflect-metadata` |
-   | `@dagger.io/telemetry` | `@opentelemetry/{api,core,exporter-trace-otlp-proto,sdk-node,sdk-trace-base}` |
+   | `@dagger.io/telemetry` | `@opentelemetry/{api,core,exporter-trace-otlp-proto,resources,sdk-trace-base,sdk-trace-node}` |
 
    `session` declares `graphql` even though its own use of it is two `import
    type`s, erased by the compile. It is `graphql-request`'s peer, and that peer is
