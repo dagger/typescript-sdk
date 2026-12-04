@@ -630,10 +630,9 @@ export class Bin implements EngineConn {
       // extract just dagger.exe to the destdir
       zip.extractEntryTo("dagger.exe", destDir, false, true)
     } else {
-      tar.extract({
+      tar.extractSync({
         cwd: destDir,
         file: archivePath,
-        sync: true,
       })
     }
 
