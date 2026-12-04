@@ -66,7 +66,8 @@ type DangEntrypointOptions struct {
 	// module directory.
 	DispatchFile string
 
-	// TSConfigPath is the tsconfig tsx loads, relative to the module directory.
+	// TSConfigPath is the tsconfig the bundle is built with, relative to the
+	// module directory.
 	// Node only.
 	TSConfigPath string
 
@@ -92,9 +93,16 @@ const (
 	dangDenoImageRef = "denoland/deno:alpine-2.5.0@sha256:8f58f398552de8ee5028b69bd92370d0703bcec220adcfc68a07669f1be241f3"
 
 	// runtime_node.go mounts tsx out of the engine image; a generated entrypoint
-	// has no engine assets, so it installs tsx before anything module-specific
-	// and the layer keys on (image digest, tsx version) alone.
-	dangTsxVersion = "4.22.4"
+	// has no engine assets, so it installs its loader before anything
+	// module-specific and the layer keys on (image digest, loader version) alone.
+	//
+	// esbuild rather than tsx because node runs the bundle it writes directly.
+	// Loading the module through tsx costs ~580ms a call, almost all of it the
+	// SDK: tsx transpiles every file it reaches and caches none of the large
+	// ones. Bundling once per source change costs ~200ms and leaves node ~160ms
+	// of parsing — so a warm call drops ~72% and a cold one, which pays the
+	// build, still drops ~38%. Measured on the published layers, node 24.
+	dangEsbuildVersion = "0.25.12"
 
 	// npm bundled in dangNodeImageRef. The SDK resolves a lockfile-detected npm
 	// to this same version, so the usual case needs no global install at all —
@@ -118,6 +126,28 @@ const (
 // that execs it: the two are one artifact of one scan, and the module root is
 // the user's directory, not a place to leave files they never open.
 const DefaultDispatchFile = "entrypoint/__dagger.dispatch.ts"
+
+// dangBundleSuffix replaces the dispatcher's .ts to name the bundle esbuild
+// writes beside it, which node execs instead. `.mjs` because the bundle is ESM
+// and nothing guarantees a `"type": "module"` package.json above wherever the
+// dispatcher lives.
+//
+// Beside the dispatcher rather than in /dagger so that the source map's paths
+// stay relative to the module ("../src/index.ts") and resolve against the files
+// mounted right there: node then prints the original file, line and code frame
+// without the map having to carry a copy of every source.
+const dangBundleSuffix = ".mjs"
+
+// dangBundleBanner is prepended to the bundle. The published layers reach
+// CommonJS — @opentelemetry, through @dagger.io/telemetry — whose require()
+// calls esbuild cannot rewrite into an ESM output, so it emits a shim that
+// throws `Dynamic require of "util" is not supported` on the first one. The
+// banner gives that shim the real thing.
+//
+// __dirname and __filename are deliberately left undefined: the honest value
+// for a bundled file is the bundle's own path, and a package reading a data
+// file relative to it would silently look in the wrong place rather than fail.
+const dangBundleBanner = `import{createRequire as __daggerCreateRequire}from"node:module";const require=__daggerCreateRequire(import.meta.url);`
 
 // Indentation of the generated Dang, baked here rather than in the template:
 // the shape is fixed, and rendering whole chains in Go keeps the output stable
@@ -1073,12 +1103,13 @@ const dangResourceContext = `let outside = currentModule.contextDirectory.filter
 func (c *dangFuncCtx) dangRuntimeChain() string {
 	var calls []string
 
-	// tsx is a node-only loader, and installing it before anything
-	// module-specific keys the layer on (image digest, tsx version) alone.
+	// esbuild is node-only — bun and deno run TypeScript themselves — and
+	// installing it before anything module-specific keys the layer on (image
+	// digest, esbuild version) alone.
 	switch c.opts.Runtime {
 	case "bun", "deno":
 	default:
-		calls = append(calls, dangSetupExec("npm", "install", "-g", "tsx@"+dangTsxVersion))
+		calls = append(calls, dangSetupExec("npm", "install", "-g", "esbuild@"+dangEsbuildVersion))
 	}
 
 	// The module context, not the caller's workspace: it holds the module
@@ -1098,6 +1129,14 @@ func (c *dangFuncCtx) dangRuntimeChain() string {
 		`withMountedDirectory("node_modules", dependencies)`,
 	)
 
+	// Last, because it reads both the source and node_modules, and here rather
+	// than in call() so the build is shared across every call that runs against
+	// the same source — the engine re-runs it only when the module context
+	// changes, which is exactly when the bundle is stale.
+	if bundle := c.dangBundleExec(); bundle != "" {
+		calls = append(calls, bundle)
+	}
+
 	return dangChain("base", calls, "      ")
 }
 
@@ -1111,6 +1150,50 @@ func (c *dangFuncCtx) dangResultFile() string {
 	return dangString(DangResultFile)
 }
 
+// dangBundleFile names the bundle for the node runtime, and "" for the runtimes
+// that run TypeScript themselves.
+func (c *dangFuncCtx) dangBundleFile() string {
+	switch c.opts.Runtime {
+	case "bun", "deno":
+		return ""
+	}
+	file := c.dispatchFile()
+	return strings.TrimSuffix(file, path.Ext(file)) + dangBundleSuffix
+}
+
+// dangBundleExec renders the exec that bundles the dispatcher, or "" for a
+// runtime that needs none.
+//
+// Everything is inlined, the module's own dependencies included: the gain is in
+// collapsing the hundreds of files the layers resolve and parse separately, and
+// an installed package is no more bundleable than a source file. A dependency
+// esbuild cannot bundle — a native .node addon is the real case — fails here
+// instead, loudly, naming the file, rather than at call time.
+func (c *dangFuncCtx) dangBundleExec() string {
+	out := c.dangBundleFile()
+	if out == "" {
+		return ""
+	}
+	tsconfig := c.opts.TSConfigPath
+	if tsconfig == "" {
+		tsconfig = "tsconfig.json"
+	}
+	// --sources-content=false: the sources the map names are mounted beside the
+	// bundle, so node reads the frame off them rather than off a copy that would
+	// multiply the map's size by forty.
+	return dangSetupExec("esbuild", c.dispatchFile(),
+		"--bundle",
+		"--platform=node",
+		"--format=esm",
+		"--tsconfig="+tsconfig,
+		"--sourcemap=linked",
+		"--sources-content=false",
+		"--log-level=warning",
+		"--banner:js="+dangBundleBanner,
+		"--outfile="+out,
+	)
+}
+
 // dangDispatchExec renders the argv that runs the generated dispatcher.
 func (c *dangFuncCtx) dangDispatchExec() string {
 	file := c.dispatchFile()
@@ -1122,11 +1205,11 @@ func (c *dangFuncCtx) dangDispatchExec() string {
 	case "deno":
 		argv = []string{"deno", "run", "-q", "-A", file, "engine-call", DangResultFile}
 	default:
-		tsconfig := c.opts.TSConfigPath
-		if tsconfig == "" {
-			tsconfig = "tsconfig.json"
-		}
-		argv = []string{"tsx", "--no-deprecation", "--tsconfig", tsconfig, file, "engine-call", DangResultFile}
+		// --enable-source-maps so a thrown error reports the TypeScript the user
+		// wrote, not an offset into the bundle. Node reads the map only when it
+		// formats a stack, which is why this costs ~25ms a call and not more.
+		argv = []string{"node", "--no-deprecation", "--enable-source-maps",
+			c.dangBundleFile(), "engine-call", DangResultFile}
 	}
 
 	quoted := make([]string, len(argv))

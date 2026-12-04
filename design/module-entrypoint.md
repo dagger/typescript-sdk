@@ -189,7 +189,7 @@ pub call(
   }})
   let installed = runtime(workspace).sync
   let result = installed
-    .withExec(["tsx", "--no-deprecation", "--tsconfig", "tsconfig.json", "__dagger.dispatch.ts", "engine-call", "/dagger/result.json"], stdin: request)
+    .withExec(["node", "--no-deprecation", "--enable-source-maps", "__dagger.dispatch.mjs", "engine-call", "/dagger/result.json"], stdin: request)
     .file("/dagger/result.json")
     .contents rescue {
       err: GraphQLError! => raiseFunctionError(err)
@@ -230,10 +230,11 @@ generator has three `runtime()` templates and emits one:
 | | Node | Bun | Deno |
 | --- | --- | --- | --- |
 | image | `node:24.13.1-alpine@sha256:4f696f…` | `oven/bun:1.3.0-alpine@sha256:37e6b1…` | `denoland/deno:alpine-2.5.0@sha256:8f58f3…` |
-| prefix | `apk add ca-certificates`, `NODE_OPTIONS=--use-openssl-ca`, `npm i -g tsx@<pin>` (§8.1) | none | none |
+| prefix | `apk add ca-certificates`, `NODE_OPTIONS=--use-openssl-ca`, `npm i -g esbuild@<pin>` (§8.1) | none | none |
 | install | yarn `yarn install --prod` · npm `npm install --omit=dev` · pnpm `npm i -g pnpm@<v>` + `pnpm install --shamefully-hoist=true --prod` | `bun install --no-verify --omit=dev --omit=peer --omit=optional` | `deno install --node-modules-dir=auto` |
 | cache | `/root/.cache/yarn` · `/root/.npm` · `/root/.local/share/pnpm/store` | `/root/.bun/install/cache` | `/deno-dir` (upstream mounts `/root/.deno/cache`, which that image caches nothing in, under a volume it misnames `mod-bun-cache-…`, `runtime_deno.go:25,29`) |
-| dispatcher exec | `tsx --no-deprecation --tsconfig <tsconfig> __dagger.dispatch.ts engine-call <result file>` | `bun run __dagger.dispatch.ts engine-call <result file>` | `deno run -q -A __dagger.dispatch.ts engine-call <result file>` |
+| bundle | `esbuild __dagger.dispatch.ts --bundle --platform=node --format=esm --tsconfig=<tsconfig> --sourcemap=linked --sources-content=false --outfile=__dagger.dispatch.mjs` (§8.1) | none | none |
+| dispatcher exec | `node --no-deprecation --enable-source-maps __dagger.dispatch.mjs engine-call <result file>` | `bun run __dagger.dispatch.ts engine-call <result file>` | `deno run -q -A __dagger.dispatch.ts engine-call <result file>` |
 
 Mounts, identical across the three: the module context (excluding
 `node_modules`), with the workdir at `currentModule.sourceSubpath` inside it,
@@ -406,23 +407,62 @@ needs a TypeScript loader and must not need the TypeScript compiler — but the
 blast radius is now much smaller: neither cost is paid when a module is merely
 loaded, only when a function actually runs.
 
-### 8.1 `tsx` (Node only)
+### 8.1 `esbuild` (Node only)
 
 `runtime_node.go:35` mounts `/tsx_module` out of the engine image; a generated
-entrypoint has no engine assets. Install it in the shared prefix instead —
-`npm install -g tsx@<pinned>`, before anything module-specific, so the layer is
-content-addressed on (image digest, tsx version) alone.
+entrypoint has no engine assets. Install a loader in the shared prefix instead —
+`npm install -g esbuild@<pinned>`, before anything module-specific, so the layer
+is content-addressed on (image digest, esbuild version) alone.
 
-**Measured** on the dev engine (linux/arm64): `npm install -g tsx@4.22.4` on
-`node:24.13.1-alpine` is **3.6s cold**; a second container with a different
-workdir reports the exec `CACHED`. One-time per engine, shared by every Node
-module — provided nothing module-specific precedes it in the chain.
+esbuild rather than tsx, and bundling rather than loading, because the loader was
+most of a call. **Measured** on the published layers, node 24 — median of 9, the
+dispatcher's own import graph:
 
-In reserve: publish a digest-pinned base image (node + tsx + ca-certificates)
-from this repo, folding the cost into the image pull. Rejected for now:
-vendoring tsx into `sdk/` (native per-platform binary), and Node's
-`--experimental-strip-types` (refuses the legacy decorators that register the
-user's classes). Bun and Deno need no loader.
+| | warm call | cold, after an edit |
+| --- | --- | --- |
+| `tsx <dispatcher>.ts` | 582 ms | 582 ms |
+| `node --import tsx` (no child process) | 537 ms | 537 ms |
+| `esbuild --packages=external`, then `node` | 297 ms | ~500 ms |
+| **`esbuild` all, then `node`** | **137 ms** | **338 ms** |
+| the same with source maps on | **160 ms** | **361 ms** |
+
+tsx transpiles every file it reaches and caches none of the large ones, so almost
+all of the 582 ms is the SDK, re-done per call. One bundle costs **201 ms** and is
+keyed on the module context, so the engine rebuilds it exactly when the source
+changes: a warm call drops **72%** and a cold one, which pays the build, still
+drops 38%. There is no warm/cold trade to make.
+
+Three things the bundle has to keep, each verified rather than assumed:
+
+- **Decorators.** `experimentalDecorators` is what registers the user's classes.
+  esbuild lowers them from the tsconfig passed with `--tsconfig`;
+  `getRegisteredClass("X") === X` holds through the bundle.
+- **Error locations.** `--sourcemap=linked` plus `--enable-source-maps` reports
+  the original file, line, column and code frame. `--sources-content=false`
+  because the sources the map names are mounted beside the bundle, so node reads
+  the frame off them — a self-contained map would be 10 MB against 238 KB. The
+  map is parsed only when a stack is formatted, which is why maps cost 25 ms.
+- **CommonJS.** The layers reach `@opentelemetry` through `@dagger.io/telemetry`,
+  whose `require()` esbuild cannot rewrite into an ESM output; its shim throws
+  `Dynamic require of "util" is not supported` on the first one. A
+  `createRequire(import.meta.url)` banner gives the shim the real thing.
+  `__dirname`/`__filename` are deliberately left undefined: the honest value for
+  a bundled file is the bundle's own path, and a package reading a data file
+  relative to it would silently look in the wrong place rather than fail.
+
+The module's own dependencies are inlined too, not just the SDK: the gain is in
+collapsing the hundreds of files the layers resolve and parse separately, and an
+installed package is no more bundleable than a source file. The cost is that a
+dependency esbuild cannot bundle — a native `.node` addon is the real case —
+fails at the bundle step, loudly, naming the file, where before it would have
+loaded. `--packages=external` is the fallback if that turns out to bite, at 297
+instead of 137 ms.
+
+Rejected: Node's `--experimental-strip-types` (refuses the legacy decorators that
+register the user's classes), and vendoring the loader into `sdk/` (native
+per-platform binary). In reserve: a digest-pinned base image (node + esbuild +
+ca-certificates) published from this repo, folding the install into the pull.
+Bun and Deno need neither a loader nor a bundle.
 
 ### 8.2 `typescript` — half done already
 

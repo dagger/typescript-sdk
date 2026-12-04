@@ -187,7 +187,7 @@ func runDangEntrypoint(args []string) error {
 		baseImage          = fs.String("base-image", "", "image the call() recipe builds on; empty keeps the pin for --runtime")
 		clientVer          = fs.String("client-version", "", "engine release the module's bindings are generated for, as vX.Y.Z[-pre]; declared to the engine when a call starts the module")
 		dispatchFile       = fs.String("dispatch-file", typescriptgenerator.DefaultDispatchFile, "dispatcher call() execs, relative to the module directory")
-		tsconfigPath       = fs.String("tsconfig", "tsconfig.json", "tsconfig tsx loads, relative to the module directory (node only)")
+		tsconfigPath       = fs.String("tsconfig", "tsconfig.json", "tsconfig the bundle is built with, relative to the module directory (node only)")
 		remoteCoreLib      = fs.Bool("remote-core-lib", false, "the module resolves @dagger.io/dagger from a registry, so clients/dagger carries no bundle")
 		splitRuntime       = fs.Bool("split-runtime-imports", false, "the scope has no clients/dagger: name each published package instead, and do not require the facade")
 		namingVersion      = fs.String("naming-version", "", namingVersionUsage)
