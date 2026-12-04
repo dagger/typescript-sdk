@@ -10,10 +10,10 @@
   },
   "dependencies": {
     "@dagger.io/core": ">=1.0.0-beta.28 <1.0.0-beta.29",
-    "@dagger.io/session": "1.0.0-beta.3",
-    "@dagger.io/connect": "1.0.0-beta.3",
-    "@dagger.io/module": "1.0.0-beta.3",
-    "@dagger.io/telemetry": "1.0.0-beta.3",
+    "@dagger.io/session": "1.0.0-beta.4",
+    "@dagger.io/connect": "1.0.0-beta.4",
+    "@dagger.io/module": "1.0.0-beta.4",
+    "@dagger.io/telemetry": "1.0.0-beta.4",
     "graphql-request": "^7.4.0"
   }
 }
