@@ -1,6 +1,6 @@
 {
   "name": "@dagger.io/telemetry",
-  "version": "1.0.0-beta.3",
+  "version": "1.0.0-beta.4",
   "author": "hello@dagger.io",
   "license": "Apache-2.0",
   "type": "module",
@@ -22,7 +22,8 @@
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/core": "^2.9.0",
     "@opentelemetry/exporter-trace-otlp-proto": "^0.220.0",
-    "@opentelemetry/sdk-node": "^0.220.0",
-    "@opentelemetry/sdk-trace-base": "^2.9.0"
+    "@opentelemetry/resources": "^2.9.0",
+    "@opentelemetry/sdk-trace-base": "^2.9.0",
+    "@opentelemetry/sdk-trace-node": "^2.9.0"
   }
 }

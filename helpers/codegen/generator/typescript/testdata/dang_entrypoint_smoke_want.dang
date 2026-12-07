@@ -136,7 +136,7 @@ type Entrypoint implements ModuleEntrypoint {
       .withEnvVariable("DAGGER_CLIENT_VERSION", "v1.0.0-beta.20")
       .sync
     let result = installed
-      .withExec(["tsx", "--no-deprecation", "--tsconfig", "tsconfig.json", "entrypoint/__dagger.dispatch.ts", "engine-call", "/dagger/result.json"], stdin: request)
+      .withExec(["node", "--no-deprecation", "--enable-source-maps", "entrypoint/__dagger.dispatch.mjs", "engine-call", "/dagger/result.json"], stdin: request)
       .file("/dagger/result.json")
       .contents rescue {
         err: GraphQLError! => raiseFunctionError(err)
@@ -180,10 +180,11 @@ type Entrypoint implements ModuleEntrypoint {
   """
   let runtime: Container! {
     base
-      .withExec(["npm", "install", "-g", "tsx@4.22.4"], disableDaggerInDagger: true)
+      .withExec(["npm", "install", "-g", "esbuild@0.25.12"], disableDaggerInDagger: true)
       .withMountedDirectory("/workspace", currentModule.contextDirectory.filter(exclude: ["**/node_modules"]))
       .withWorkdir("/workspace/" + currentModule.sourceSubpath)
       .withMountedDirectory("node_modules", dependencies)
+      .withExec(["esbuild", "entrypoint/__dagger.dispatch.ts", "--bundle", "--platform=node", "--format=esm", "--tsconfig=tsconfig.json", "--sourcemap=linked", "--sources-content=false", "--log-level=warning", "--banner:js=import{createRequire as __daggerCreateRequire}from\"node:module\";const require=__daggerCreateRequire(import.meta.url);", "--outfile=entrypoint/__dagger.dispatch.mjs"], disableDaggerInDagger: true)
   }
 
   """
