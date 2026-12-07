@@ -16,17 +16,17 @@
     "dist/"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.9.1",
-    "adm-zip": "^0.6.0",
+    "adm-zip": "^0.6.1",
     "env-paths": "^4.0.0",
     "execa": "^9.6.1",
     "graphql": "^16.14.2",
     "graphql-request": "^7.4.0",
     "node-color-log": "^14.0.0",
     "node-fetch": "^3.3.2",
-    "tar": "^7.5.19"
+    "tar": "^8.0.2"
   }
 }
