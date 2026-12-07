@@ -236,12 +236,18 @@ type TypescriptSdk {
   Engine release the committed library bundle is built for, as the bundle
   records it.
 
-  The constant lives in the library (src/session/provisioning/engineVersion.ts):
-  the session the library starts is told to serve that release, and the bundle
-  build copies it out for this SDK, so the pairing a module is generated for is
-  the one its library announces, by construction. Bumping the bundle means
-  bumping that constant and rebuilding; the fixture check fails until the
+  The constant lives in the library (src/core/engineVersion.ts), beside the
+  bindings it is the pairing of: core announces it to the session layer on
+  import, so the session the library starts is told to serve that release, and
+  the bundle build copies it out for this SDK. The pairing a module is generated
+  for is the one its library announces, by construction. Bumping the bundle
+  means bumping that constant and rebuilding; the fixture check fails until the
   fixtures agree.
+
+  It is core's rather than the session layer's because core's npm version is
+  that release: it is published per engine release, so the bindings and the view
+  they need move as one version, and a pairing bump no longer republishes the
+  four layers that carry no pairing.
 
   This is the release the bundle is built *for*, which is no longer the release
   its vendored sources were copied *from* — see library/VENDOR.md. The pairing

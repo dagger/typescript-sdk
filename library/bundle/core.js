@@ -53037,7 +53037,13 @@ var init_index_min = __esm(() => {
 });
 
 // src/session/dist/provisioning/engineVersion.js
-var ENGINE_VERSION = "v1.0.0-beta.28";
+function setEngineVersion(version) {
+  announced = version;
+}
+function engineVersion() {
+  return announced ?? FALLBACK_ENGINE_VERSION;
+}
+var FALLBACK_ENGINE_VERSION = "v1.0.0-beta.28", announced;
 
 // src/session/dist/provisioning/bin.js
 import * as crypto2 from "crypto";
@@ -53245,7 +53251,7 @@ dagger CLI not found in PATH: ${pathError.message}`, { cause: e2 });
       { flag: "--project", value: opts.Project },
       { flag: "--label", value: "dagger.io/sdk.name:nodejs" },
       { flag: "--label", value: `dagger.io/sdk.version:${sdkVersion}` },
-      { flag: "--version", value: ENGINE_VERSION }
+      { flag: "--version", value: engineVersion() }
     ];
     flagsAndValues.forEach((pair) => {
       if (pair.value) {
@@ -53445,9 +53451,6 @@ var init_bin = __esm(() => {
   };
 });
 
-// src/session/dist/provisioning/default.js
-var CLI_VERSION = "1.0.0-beta.11";
-
 // src/session/dist/provisioning/index.js
 var exports_provisioning = {};
 __export(exports_provisioning, {
@@ -53455,7 +53458,7 @@ __export(exports_provisioning, {
 });
 async function withEngineSession(connectOpts, cb) {
   const cliBin = process.env["_EXPERIMENTAL_DAGGER_CLI_BIN"];
-  const engineConn = new Bin(cliBin, CLI_VERSION);
+  const engineConn = new Bin(cliBin, engineVersion().replace(/^v/, ""));
   const gqlClient = await engineConn.Connect(connectOpts);
   try {
     const res = await cb(gqlClient);
@@ -54869,6 +54872,8 @@ async function withSession(fct, cfg = {}) {
     globalConnection.resetClient();
   }
 }
+// src/core/dist/engineVersion.js
+var ENGINE_VERSION = "v1.0.0-beta.28";
 // src/core/dist/client.gen.js
 var AcronymStyle;
 (function(AcronymStyle2) {
@@ -62972,6 +62977,9 @@ async function connect(cb, config = {}) {
     return await cb(client);
   });
 }
+
+// src/core/dist/index.js
+setEngineVersion(ENGINE_VERSION);
 // src/connect/dist/connection.js
 async function connection(fct, cfg = {}) {
   await withTracing(() => withSession(fct, cfg));
@@ -63065,6 +63073,7 @@ export {
   withGQLClient,
   up,
   shared,
+  setEngineVersion,
   object,
   keys,
   globalConnection,

@@ -4,7 +4,7 @@ import * as os from "os"
 import * as path from "path"
 
 import { Bin } from "../bin.js"
-import { ENGINE_VERSION } from "../engineVersion.js"
+import { engineVersion, setEngineVersion } from "../engineVersion.js"
 
 /**
  * A stand-in for the CLI on PATH, as a shell script, so nothing here downloads
@@ -84,7 +84,7 @@ describe("Bin provisioning", function () {
   })
 
   describe("starting a session", function () {
-    it("tells the CLI which engine release to serve", async function () {
+    async function servedVersion(): Promise<string> {
       const cli = fakeCLI(`printf '%s\\n' "$@" > "$(dirname "$0")/args"\n${CONNECT_PARAMS}`)
 
       const bin = new Bin(cli.bin, NO_DOWNLOAD)
@@ -94,7 +94,23 @@ describe("Bin provisioning", function () {
       const args = fs.readFileSync(path.join(cli.dir, "args"), "utf8").split("\n")
       const at = args.indexOf("--version")
       assert.notStrictEqual(at, -1, `no --version among: ${args.join(" ")}`)
-      assert.strictEqual(args[at + 1], ENGINE_VERSION)
+      return args[at + 1]
+    }
+
+    it("tells the CLI which engine release to serve", async function () {
+      assert.strictEqual(await servedVersion(), engineVersion())
+    })
+
+    // The pairing core announces has to reach the flag, or a client resolves
+    // bindings for one release and is served the view of another.
+    it("serves the release the bindings announce", async function () {
+      const saved = engineVersion()
+      setEngineVersion("v1.0.0-beta.99")
+      try {
+        assert.strictEqual(await servedVersion(), "v1.0.0-beta.99")
+      } finally {
+        setEngineVersion(saved)
+      }
     })
   })
 

@@ -17,6 +17,8 @@ export type { ServeSpec } from "./context.js"
 export type { ConnectOpts } from "./connectOpts.js"
 export { withSession } from "./connect.js"
 
+export { setEngineVersion } from "./provisioning/engineVersion.js"
+
 export { Connection, globalConnection } from "./graphql/connection.js"
 export { withGQLClient } from "./graphql/connect.js"
 export { computeQuery } from "./graphql/compute_query.js"
