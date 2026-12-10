@@ -332,6 +332,20 @@ And because `core` is generated in dagger/dagger against the very engine being
 released, the bindings and the engine cannot drift apart: they come from the same
 run.
 
+That invariant needs the *view* to come from `core` too, which is why
+`ENGINE_VERSION` lives there rather than in `session`. A session is told which
+release to serve (`--version` on `dagger session`), and while that constant sat in
+`session` the two floated apart: `core@1.0.0-beta.31` resolves
+`@dagger.io/session` by caret, so it reached a session built for beta.28 and
+asked a beta.31 engine for the beta.28 view — beta.31 bindings, beta.28 schema.
+Generated modules were never exposed (their view is their manifest's
+`engineVersion`, and they join a session rather than starting one), but a client
+installing `@dagger.io/core` alone was. Core now announces its pairing to
+`session` on import, which also means the CLI a client downloads is that release:
+one number, in the package whose npm version already *is* that number. A pairing
+bump is a `core` release, and the layers that carry no pairing release on their
+own changes.
+
 ## Local development
 
 Three different problems, three different tools. The experiments in "The hazard,

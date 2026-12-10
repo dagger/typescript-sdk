@@ -2,14 +2,15 @@ import { GraphQLClient } from "graphql-request"
 
 import { ConnectOpts } from "../connectOpts.js"
 import { Bin } from "./bin.js"
-import { CLI_VERSION } from "./default.js"
+import { engineVersion } from "./engineVersion.js"
 
 export async function withEngineSession<T>(
   connectOpts: ConnectOpts,
   cb: (gqlClient: GraphQLClient) => Promise<T>,
 ): Promise<T> {
   const cliBin = process.env["_EXPERIMENTAL_DAGGER_CLI_BIN"]
-  const engineConn = new Bin(cliBin, CLI_VERSION)
+  // Bare, as the release URL spells it; the archive name adds the "v" back.
+  const engineConn = new Bin(cliBin, engineVersion().replace(/^v/, ""))
   const gqlClient = await engineConn.Connect(connectOpts)
 
   try {

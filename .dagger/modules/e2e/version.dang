@@ -405,14 +405,39 @@ type VersionChecks {
   """
   The library should tell the session it starts which engine release to serve:
   the bundle carries the flag, and the release it carries is the SDK's pairing.
+
+  The release is core's to announce, not the session layer's — core's npm version
+  *is* the engine release, so the bindings and the view they need move as one
+  version. Three things have to hold in the bundle for that to work, and all
+  three are invisible at runtime when they break: the flag has to read the
+  announced release rather than a constant, core's announcement has to survive
+  bundling (a bundler that tree-shook the call would leave the session's
+  fallback, silently), and the CLI a client downloads has to be that release too
+  — bare, as the download URL spells it.
   """
   libraryAnnouncesVersionCheck(ws: Workspace!): Void @check {
     let bundle = ws.directory("/library/bundle")
+    let core = bundle.file("core.js").contents
 
     Asserts.stringContains(
-      bundle.file("core.js").contents,
-      "{ flag: \"--version\", value: ENGINE_VERSION }",
+      core,
+      "{ flag: \"--version\", value: engineVersion() }",
       "the bundle should pass --version to the session it starts",
+    )
+    Asserts.stringContains(
+      core,
+      "setEngineVersion(ENGINE_VERSION);",
+      "core's pairing announcement should survive bundling",
+    )
+    Asserts.stringContains(
+      core,
+      "var ENGINE_VERSION = \"" + typescriptSdk.bundleEngineVersion + "\";",
+      "the release core announces should be the SDK's pairing",
+    )
+    Asserts.stringContains(
+      core,
+      "new Bin(cliBin, engineVersion().replace(/^v/, \"\"))",
+      "the CLI the bundle downloads should be the release it announces",
     )
     Asserts.assert(
       bundle.file("engine-version.txt").contents.trimSuffix("\n") == typescriptSdk.bundleEngineVersion,

@@ -63,7 +63,7 @@ The sources did not move either time, because nothing required them to:
 
 So this is vendoring lag, not a broken pairing: upstream's beta.12–beta.28
 changes to the runtime sources (introspector, decorators, registry,
-`compute_query`, `provisioning/default.ts`'s `CLI_VERSION`) are improvements
+`compute_query`) are improvements
 this repo has not taken, and several of those files carry local work that a
 re-vendor has to merge against rather than overwrite. Taking them is its own
 change, and it is what moves the tag.
@@ -73,8 +73,13 @@ files, three of them outside what is vendored: `runtime/dagger.json` became
 `runtime/dagger-module.toml` (the Go runtime module stays upstream),
 `src/api/client.gen.ts` is regenerated here rather than copied, and
 `src/api/test/api.spec.ts` is test tooling. The fourth is the one generated line
-in `src/provisioning/default.ts` that records `CLI_VERSION`, which is still
-`1.0.0-beta.11` here and only matters when connecting from outside an engine.
+in `src/provisioning/default.ts` that records `CLI_VERSION`. That file is gone
+here: the CLI a client downloads follows the pairing core announces, so it is the
+same release as the bindings rather than a separately generated number. Nothing
+regenerated it once this repo split off upstream's release pipeline — that
+generator writes `sdk/typescript/src/provisioning/default.ts`, the path upstream
+still has — so it sat at `1.0.0-beta.11`. It only matters when connecting from
+outside an engine.
 
 beta.17 added three core fields to the regenerated bindings
 (`Module.contextDirectory`, `Module.sourceSubpath`, and a `private` argument) —
@@ -207,7 +212,7 @@ either a new upstream change (fine) or a delta being dropped (not fine).
 | `src/module/introspector/test/scan.spec.ts`, `test/testdata/sdkAlias/` | `sdkAlias` fixture and the case driving it | Guards the row above: the only fixture laid out as a module's source *beside* its generated SDK rather than as a flat directory, which is the layout the aliases exist for. |
 | `bundle/` | Built here, committed | Not upstream at all. Produced by `packager:library-bundle`. |
 | `src/core/core.ts` | **Local.** The runtime indirection `client.gen.ts` reaches through `./core.js`, re-exporting from `@dagger.io/session` | Added by #119 so one specifier works in both places: beside a module's copy it is the library bundle, inside the library's own source it is this file. By *package name* rather than `../session/context.js`, because `core` is its own npm package here — a relative path out of it emits verbatim into `core/dist/core.js` and resolves to `core/session/context.js`, nothing at all, and the tarball is broken while the build stays clean. `e2e:registry:published-layers-check` installs `core` and imports it, which is what would catch that. |
-| `src/session/provisioning/engineVersion.ts`, `bin.ts` | **Local.** The engine release the library targets, and `--version` on the `dagger session` it starts | Upstream's library and CLI share one release, so its session announces the right version by itself. This library is built for one engine release and may start another release's CLI, so it says which release to serve. The bundle build copies the constant to `bundle/engine-version.txt`, which the SDK reads as its pairing. |
+| `src/core/engineVersion.ts`, `src/session/provisioning/engineVersion.ts`, `bin.ts` | **Local.** The engine release the library targets, `--version` on the `dagger session` it starts, and the CLI release it downloads | Upstream's library and CLI share one release, so its session announces the right version by itself and `provisioning/default.ts` records the CLI's. Here the two are one number, and it lives in `core`: core is published per engine release, so its npm version *is* the pairing, and bindings cannot resolve one release while their view is another. Core announces it to the session layer on import, because `connection` lives in `connect`, which depends on session and not on core — session holds the setter and a fallback for a session started with no bindings. The bundle build copies the constant to `bundle/engine-version.txt`, which the SDK reads as its pairing, and `e2e:version/library-announces-version-check` holds all of it in the bundle. |
 | `src/` | **Relaid out into layers** | `common/` + `connect.ts` + `connectOpts.ts` + `provisioning/` became `session/`; `api/` became `core/`. The layering — session ← core ← module, telemetry to one side — is what lets these ship as separate packages later, and `packager:layering-check` holds it. See `design/package-split.md`. This is the largest delta in this table and the one an import is most likely to fight. |
 | `src/core/connect.ts` | `connect` split out of `connection` | Upstream keeps both in `src/connect.ts`, but `connect` constructs a `Client` and so belongs with the bindings, while `connection` only establishes a session. Same split as the Go SDK's `dagger.Connect` vs `core.NewQuery`. |
 | `src/session/shared.ts` | Added (not upstream) | `globalConnection` and `registry` are held on `globalThis` under `Symbol.for`, so two copies of the session package in one tree still share one instance. Measured: without it the decorator writes one registry and the dispatcher reads another, on npm, bun and deno alike. |
