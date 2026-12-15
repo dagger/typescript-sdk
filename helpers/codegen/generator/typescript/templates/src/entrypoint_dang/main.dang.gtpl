@@ -163,7 +163,7 @@ type Entrypoint implements ModuleEntrypoint {
     {{ dangDependenciesChain }}
   }
 
-  """
+{{ dangCoreVersionMember }}  """
   Fail with something actionable when a generated file is missing.
 
   The engine's builtin TypeScript runtime checks this before it builds its

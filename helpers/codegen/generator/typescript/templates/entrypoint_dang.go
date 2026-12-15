@@ -173,13 +173,41 @@ func DangEntrypointTemplateFuncs(module *TypedefModule, opts DangEntrypointOptio
 		"dangRequireGeneratedBody": c.dangRequireGeneratedBody,
 		"dangSourcesMember":        c.dangSourcesMember,
 		"dangClientVersion":        c.dangClientVersion,
+		"dangCoreVersionMember":    c.dangCoreVersionMember,
 	}
 }
 
 // dangClientVersion renders the release the module process is told its
-// bindings are generated for.
+// bindings are generated for. Over published packages that is the core the
+// install resolved, which only the install knows (dangCoreVersionMember).
 func (c *dangFuncCtx) dangClientVersion() string {
+	if c.opts.RemoteCoreLib {
+		return "coreVersion"
+	}
 	return dangString(c.opts.ClientVersion)
+}
+
+// dangCoreVersionMember renders the member dangClientVersion names over
+// published packages, and nothing with the bundled library, whose core is the
+// release the SDK was built for.
+func (c *dangFuncCtx) dangCoreVersionMember() string {
+	if !c.opts.RemoteCoreLib {
+		return ""
+	}
+	return `  """
+  The release of the @dagger.io/core the install resolved, as the module process
+  declares it to the engine.
+
+  The manifest asks for a range, so the bindings are whichever core the install
+  picked, and the engine serves a module process the API of the release it
+  declares. The bundle's release would leave a newer core with calls the engine
+  then refuses. A release newer than the engine's own is capped at the engine's.
+  """
+  let coreVersion: String! {
+    "v" + (JSON.decode(dependencies.file("@dagger.io/core/package.json").contents) :: {{version: String!}}).version!
+  }
+
+`
 }
 
 type dangFuncCtx struct {
