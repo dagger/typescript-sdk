@@ -128,7 +128,7 @@ func generate(ctx context.Context, config generator.Config, target string, schem
 	for _, depName := range splitModules {
 		name := strcase.ToKebab(depName)
 		if packaged && sdkPackages[name] {
-			return nil, fmt.Errorf("module %q: its TypeScript client would be the npm package \"@dagger.io/%s\", which is a TypeScript SDK package; rename the module to generate a client for it", depName, name)
+			return nil, fmt.Errorf("module %q name conflict with \"@dagger.io/%s\", rename the module to generate a client for it", depName, name)
 		}
 		if reserved[name] {
 			return nil, fmt.Errorf("module name %q collides with the generated %s.gen.ts file", depName, name)
