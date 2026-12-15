@@ -64,8 +64,9 @@ type SdkChecks {
   logic, not just its end-to-end output.
   """
   helperTestsCheck(ws: Workspace!): Void @check {
+    # Same toolchain as the SDK's goHelper, so the helpers are tested with what builds them.
     let out = container
-      .from("golang:1.25-alpine")
+      .from("golang:1.27-alpine@sha256:d200d2dd76b03a99b52651fd1325aff7dcd35422c35c01bac56571b0507f3deb")
       .withoutEntrypoint
       .withMountedCache("/go/pkg/mod", cacheVolume("go-mod"))
       .withMountedCache("/root/.cache/go-build", cacheVolume("go-build"))
