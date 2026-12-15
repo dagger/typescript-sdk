@@ -338,6 +338,10 @@ func TestGenerateDangEntrypointSourcesInstall(t *testing.T) {
 func TestGenerateDangEntrypointInstallNotKeyedByModule(t *testing.T) {
 	got := renderDangEntrypoint(t, "apps/web")
 
+	// A file's content key includes its path in its snapshot, so the files are
+	// keyed off a copy at the root, not off the module's own subpath: two modules
+	// with the same manifest share one install.
+	require.Contains(t, got, `let src = directory.withDirectory(".", currentModule.source, include: ["package.json", "package-lock.json", ".npmrc", "clients/**"])`)
 	require.Contains(t, got, `let manifest = ["package.json", "package-lock.json", ".npmrc"].filter { name => src.exists(name) }`)
 	require.Contains(t, got, `let clients = src.glob("clients/**").filter { path => path.hasSuffix("/") == false }`)
 	require.Contains(t, got, `acc.withFile(path, src.file(path).sync(keyByContent: true))`)
