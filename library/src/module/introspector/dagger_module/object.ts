@@ -41,6 +41,12 @@ export class DaggerObject extends Locatable implements DaggerObjectBase {
   public properties: DaggerProperties = {}
   public isExported: boolean = false
   public isDefaultExport: boolean = false
+  /**
+   * Whether `new` on the class runs none of the module's code: no constructor,
+   * no base class, no field and no decorator but this SDK's. Its constructor
+   * then always yields an empty object.
+   */
+  public constructsEmpty: boolean = false
 
   private symbol: ts.Symbol
 
@@ -114,6 +120,14 @@ export class DaggerObject extends Locatable implements DaggerObjectBase {
         continue
       }
     }
+
+    this.constructsEmpty =
+      this._constructor === undefined &&
+      Object.keys(this.properties).length === 0 &&
+      !this.node.heritageClauses?.some(
+        (c) => c.token === ts.SyntaxKind.ExtendsKeyword,
+      ) &&
+      ts.getDecorators(this.node)?.length === 1
 
     if (this.isCollection) {
       this.validateCollection()

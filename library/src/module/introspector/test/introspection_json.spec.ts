@@ -105,6 +105,25 @@ describe("serializeIntrospection", function () {
       true,
     )
   })
+  it("flags only a class whose construction runs none of the module's code", async function () {
+    const files = await listFiles(`${rootDirectory}/constructsEmpty`)
+    const module = await scan(files, "constructsEmpty")
+    const { objects } = serializeModule(module) as {
+      objects: Record<string, { constructsEmpty: boolean }>
+    }
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(objects).map(([name, o]) => [name, o.constructsEmpty]),
+      ),
+      {
+        ConstructsEmpty: true,
+        Initialized: false,
+        Derived: false,
+        Decorated: false,
+        Constructed: false,
+      },
+    )
+  })
   it("emits the main object, its methods and a Node id field", async function () {
     this.timeout(60000)
     const schema = await introspect("helloWorld")

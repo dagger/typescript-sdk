@@ -88,6 +88,19 @@ type Entrypoint implements ModuleEntrypoint {
   }
 
   """
+  The engine's way into this module: every constructor and function call.
+  """
+  pub call(
+    receiverType: String!,
+    receiverValue: JSON,
+    fnName: String!,
+    fnArgs: JSON!,
+    callDigest: String,
+  ): JSON! {
+    dispatch(receiverType, receiverValue, fnName, fnArgs, callDigest)
+  }
+
+  """
   Run one constructor or function and return its JSON result.
 
   The request goes in on stdin, and the result comes back in a file the
@@ -117,7 +130,7 @@ type Entrypoint implements ModuleEntrypoint {
   an engine carrying dagger/dagger#14902 takes the entrypoint's view from its
   Dagger version, and the module process uses that view by default.
   """
-  pub call(
+  let dispatch(
     receiverType: String!,
     receiverValue: JSON,
     fnName: String!,

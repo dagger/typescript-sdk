@@ -39,6 +39,9 @@ function serializeObject(obj: DaggerObjectBase) {
   const isDefaultExport = (
     obj as DaggerObjectBase & { isDefaultExport?: boolean }
   ).isDefaultExport
+  const constructsEmpty = (
+    obj as DaggerObjectBase & { constructsEmpty?: boolean }
+  ).constructsEmpty
   const ctor = obj._constructor
   return {
     name: obj.name,
@@ -46,6 +49,7 @@ function serializeObject(obj: DaggerObjectBase) {
     isCollection: obj.isCollection === true,
     isExported: isExported !== false,
     isDefaultExport: isDefaultExport === true,
+    constructsEmpty: constructsEmpty === true,
     description: obj.description,
     deprecated: obj.deprecated,
     location: obj.getLocation(),

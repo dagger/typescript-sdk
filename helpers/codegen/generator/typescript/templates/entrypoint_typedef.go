@@ -22,6 +22,7 @@ type TypedefObject struct {
 	Kind            string                      `json:"kind"` // "class" | "object"
 	IsExported      bool                        `json:"isExported"`
 	IsDefaultExport bool                        `json:"isDefaultExport"`
+	ConstructsEmpty bool                        `json:"constructsEmpty"`
 	Description     string                      `json:"description"`
 	Deprecated      string                      `json:"deprecated,omitempty"`
 	Location        *TypedefLocation            `json:"location,omitempty"`

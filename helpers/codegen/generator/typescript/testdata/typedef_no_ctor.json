@@ -6,6 +6,7 @@
       "kind": "class",
       "isExported": true,
       "isDefaultExport": false,
+      "constructsEmpty": false,
       "description": "",
       "location": {
         "filepath": "src/index.ts",
@@ -40,6 +41,7 @@
       "kind": "class",
       "isExported": true,
       "isDefaultExport": false,
+      "constructsEmpty": true,
       "description": "",
       "location": {
         "filepath": "src/index.ts",

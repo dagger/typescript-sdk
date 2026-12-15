@@ -93,6 +93,43 @@ func TestGenerateDangEntrypointDefaultConstructor(t *testing.T) {
 	require.Equal(t, 1, strings.Count(got, ".withConstructor("))
 }
 
+// TestGenerateDangEntrypointAnswersEmptyConstructor pins when call() returns the
+// main object's constructor result itself: only when the scan found that `new`
+// runs nothing of the module's. Any other main object, such as the smoke
+// fixture's, which declares a constructor, is still constructed by its own code.
+func TestGenerateDangEntrypointAnswersEmptyConstructor(t *testing.T) {
+	render := func(typedef string, naming generator.ModuleNaming) string {
+		gen := &TypeScriptGenerator{Config: generator.Config{
+			DangEntrypointConfig: &generator.DangEntrypointGeneratorConfig{
+				TypedefJSONPath: typedef,
+				Naming:          naming,
+				ClientVersion:   "v1.0.0-beta.20",
+				Runtime:         "node",
+				ModulePath:      ".",
+			},
+		}}
+		state, err := gen.GenerateDangEntrypoint(context.Background())
+		require.NoError(t, err)
+		return readOverlay(t, state, DefaultDangEntrypointFile)
+	}
+	shortcut := strings.Join([]string{
+		`  ): JSON! {`,
+		`    if (fnName == "") {`,
+		`      ("{}" :: JSON!)`,
+		`    } else {`,
+		`      dispatch(receiverType, receiverValue, fnName, fnArgs, callDigest)`,
+		`    }`,
+		`  }`,
+	}, "\n")
+
+	empty := render("testdata/typedef_no_ctor.json", naming(&namingtest.Engine{MainObject: "Test"}))
+	require.Contains(t, empty, shortcut)
+
+	declared := render("testdata/typedef_smoke.json", smokeNaming())
+	require.NotContains(t, declared, `if (fnName == "")`)
+	require.Contains(t, declared, "  ): JSON! {\n    dispatch(receiverType, receiverValue, fnName, fnArgs, callDigest)\n  }")
+}
+
 // TestGenerateDangEntrypointRuntimes pins the one part of the program that is not
 // derived from the typedef: the container recipe call() bakes. Each runtime needs
 // a different image, a different way to reach the dispatcher, and — for deno,
