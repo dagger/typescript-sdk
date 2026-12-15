@@ -54465,8 +54465,8 @@ var require_Reflect = __commonJS(() => {
 });
 
 // src/module/introspector/introspection_entrypoint.ts
-import * as fs4 from "fs";
-import * as path9 from "path";
+import * as fs6 from "fs";
+import * as path11 from "path";
 
 // src/session/dist/index.js
 init_errors();
@@ -54839,6 +54839,234 @@ async function connection(fct, cfg = {}) {
   await withTracing(() => withSession(fct, cfg));
 }
 
+// src/module/introspector/imports.ts
+import * as fs5 from "fs";
+import * as path9 from "path";
+import ts2 from "typescript";
+
+// src/module/introspector/utils/files.ts
+import * as fs4 from "fs";
+import * as path8 from "path";
+var allowedExtensions = [".ts", ".mts"];
+async function listFiles(dir = ".") {
+  const res = await Promise.all(fs4.readdirSync(dir).map(async (file) => {
+    const filepath = path8.join(dir, file);
+    if (filepath.includes("node_modules") || filepath.includes("dist")) {
+      return [];
+    }
+    const stat2 = fs4.statSync(filepath);
+    if (stat2.isDirectory()) {
+      return await listFiles(filepath);
+    }
+    const ext = path8.extname(filepath);
+    if (allowedExtensions.find((allowedExt) => allowedExt === ext)) {
+      return [path8.join(dir, file)];
+    }
+    return [];
+  }));
+  return res.reduce((p, c3) => [...c3, ...p], []);
+}
+
+// src/module/introspector/imports.ts
+async function deriveResources(workspaceRoot, modulePath, sourceDir, unresolvedEscapes = false) {
+  const moduleRoot = path9.resolve(workspaceRoot, modulePath);
+  const found = new Map;
+  const add = (target, origin) => {
+    const pattern = outsidePattern(moduleRoot, target);
+    if (pattern !== undefined && !found.has(pattern)) {
+      found.set(pattern, origin);
+    }
+  };
+  const queue = await listFiles(path9.join(moduleRoot, sourceDir));
+  const seen = new Set(queue);
+  const follow = (file) => {
+    for (const specifier of importedFiles(file)) {
+      if (!specifier.startsWith(".")) {
+        continue;
+      }
+      const target = resolveRelative(file, specifier);
+      if (target === undefined) {
+        if (unresolvedEscapes) {
+          add(path9.dirname(path9.resolve(path9.dirname(file), specifier)), file);
+        }
+        continue;
+      }
+      add(path9.dirname(target), file);
+      if (!seen.has(target)) {
+        seen.add(target);
+        queue.push(target);
+      }
+    }
+  };
+  while (queue.length > 0) {
+    follow(queue.shift());
+  }
+  for (const { target, origin, followable } of configuredTargets(moduleRoot)) {
+    add(target, origin);
+    if (!followable) {
+      continue;
+    }
+    for (const file of filesUnder(target)) {
+      if (!seen.has(file)) {
+        seen.add(file);
+        queue.push(file);
+      }
+    }
+  }
+  while (queue.length > 0) {
+    follow(queue.shift());
+  }
+  return [...found].map(([pattern, origin]) => ({ pattern, origin })).sort((a2, b2) => a2.pattern < b2.pattern ? -1 : 1);
+}
+function filesUnder(target) {
+  if (!fs5.existsSync(target)) {
+    return [];
+  }
+  if (fs5.statSync(target).isFile()) {
+    return [target];
+  }
+  const out = [];
+  for (const entry of fs5.readdirSync(target)) {
+    const child = path9.join(target, entry);
+    if (entry === "node_modules") {
+      continue;
+    }
+    out.push(...filesUnder(child));
+  }
+  return out.filter((f3) => /\.(ts|mts|cts|tsx)$/.test(f3));
+}
+function importedFiles(file) {
+  let text;
+  try {
+    text = fs5.readFileSync(file, "utf8");
+  } catch {
+    return [];
+  }
+  const info = ts2.preProcessFile(text, true, true);
+  return [...info.importedFiles, ...info.referencedFiles].map((f3) => f3.fileName);
+}
+function resolveRelative(from, specifier) {
+  const base2 = path9.resolve(path9.dirname(from), specifier);
+  const exts = [".ts", ".mts", ".cts", ".tsx", ".d.ts"];
+  const candidates = [base2];
+  const swapped = base2.replace(/\.(js|mjs|cjs|jsx)$/, "");
+  if (swapped !== base2) {
+    candidates.push(...exts.map((e2) => swapped + e2));
+  }
+  candidates.push(...exts.map((e2) => base2 + e2));
+  candidates.push(...exts.map((e2) => path9.join(base2, "index" + e2)));
+  for (const candidate of candidates) {
+    if (fs5.existsSync(candidate) && fs5.statSync(candidate).isFile()) {
+      return candidate;
+    }
+  }
+  if (fs5.existsSync(base2) && fs5.statSync(base2).isDirectory()) {
+    return path9.join(base2, "index.ts");
+  }
+  return;
+}
+function outsidePattern(moduleRoot, target) {
+  const rel = path9.relative(moduleRoot, target);
+  if (rel === "" || !rel.startsWith("..")) {
+    return;
+  }
+  return rel;
+}
+function configuredTargets(moduleRoot) {
+  const out = [];
+  const pkgPath = path9.join(moduleRoot, "package.json");
+  const pkg = readJSON(pkgPath);
+  if (pkg) {
+    for (const field of ["dependencies", "devDependencies"]) {
+      const deps = pkg[field];
+      if (typeof deps !== "object" || deps === null) {
+        continue;
+      }
+      for (const [name, spec] of Object.entries(deps)) {
+        if (typeof spec !== "string") {
+          continue;
+        }
+        const local = localDependencyPath(spec);
+        if (local !== undefined) {
+          out.push({
+            target: path9.resolve(moduleRoot, local),
+            origin: `${pkgPath} (${field}.${name})`,
+            followable: true
+          });
+        }
+      }
+    }
+  }
+  const tsconfigPath = path9.join(moduleRoot, "tsconfig.json");
+  const tsconfig = readJSON(tsconfigPath);
+  const extendsField = tsconfig?.extends;
+  const extendsList = Array.isArray(extendsField) ? extendsField : typeof extendsField === "string" ? [extendsField] : [];
+  for (const target of extendsList) {
+    if (target.startsWith(".")) {
+      out.push({
+        target: path9.resolve(moduleRoot, target),
+        origin: `${tsconfigPath} (extends)`,
+        followable: false
+      });
+    }
+  }
+  const baseUrl = tsconfig?.compilerOptions?.baseUrl;
+  const pathsBase = typeof baseUrl === "string" ? path9.resolve(moduleRoot, baseUrl) : moduleRoot;
+  const paths = tsconfig?.compilerOptions?.paths;
+  if (typeof paths === "object" && paths !== null) {
+    for (const [alias, targets] of Object.entries(paths)) {
+      if (!Array.isArray(targets)) {
+        continue;
+      }
+      for (const target of targets) {
+        if (typeof target !== "string") {
+          continue;
+        }
+        out.push({
+          target: path9.resolve(pathsBase, withoutGlob(target)),
+          origin: `${tsconfigPath} (paths.${alias})`,
+          followable: true
+        });
+      }
+    }
+  }
+  const denoPath = path9.join(moduleRoot, "deno.json");
+  const imports = readJSON(denoPath)?.imports;
+  if (typeof imports === "object" && imports !== null) {
+    for (const [alias, target] of Object.entries(imports)) {
+      if (typeof target === "string" && target.startsWith(".")) {
+        out.push({
+          target: path9.resolve(moduleRoot, withoutGlob(target)),
+          origin: `${denoPath} (imports.${alias})`,
+          followable: true
+        });
+      }
+    }
+  }
+  return out;
+}
+function localDependencyPath(spec) {
+  if (spec.startsWith("file:")) {
+    return spec.slice("file:".length);
+  }
+  if (spec.startsWith("link:")) {
+    return spec.slice("link:".length);
+  }
+  return;
+}
+function withoutGlob(target) {
+  const segments = target.split("/");
+  const glob = segments.findIndex((s2) => /[*?[]/.test(s2));
+  return glob === -1 ? target : segments.slice(0, glob).join("/");
+}
+function readJSON(file) {
+  try {
+    return JSON.parse(fs5.readFileSync(file, "utf8"));
+  } catch {
+    return;
+  }
+}
+
 // src/session/utils.ts
 var import_node_color_log2 = __toESM(require_node_color_log(), 1);
 var log2 = (stack) => import_node_color_log2.default.bgColor("red").color("black").log(stack);
@@ -55009,11 +55237,11 @@ function convertToPascalCase(input) {
 }
 
 // src/module/introspector/dagger_module/argument.ts
-import ts4 from "typescript";
+import ts5 from "typescript";
 
 // src/module/introspector/typescript_module/ast.ts
-import * as path8 from "path";
-import ts3 from "typescript";
+import * as path10 from "path";
+import ts4 from "typescript";
 // src/core/client.gen.ts
 function AcronymStyleValueToName(value) {
   switch (value) {
@@ -56048,8 +56276,8 @@ class Artifacts extends BaseClient {
     const ctx = this._ctx.select("filterParentTypes", { types: types3, ...opts });
     return new Artifacts(ctx);
   };
-  filterPath = (path8) => {
-    const ctx = this._ctx.select("filterPath", { path: path8 });
+  filterPath = (path10) => {
+    const ctx = this._ctx.select("filterPath", { path: path10 });
     return new Artifacts(ctx);
   };
   filterPathPattern = (pattern) => {
@@ -56163,11 +56391,11 @@ class Changeset extends BaseClient {
     const response = await ctx.execute();
     return response.map((r2) => new DiffStat(ctx.copy().selectNode(r2.id, "DiffStat")));
   };
-  export = async (path8) => {
+  export = async (path10) => {
     if (this._export) {
       return this._export;
     }
-    const ctx = this._ctx.select("export", { path: path8 });
+    const ctx = this._ctx.select("export", { path: path10 });
     const response = await ctx.execute();
     return response;
   };
@@ -56455,8 +56683,8 @@ class Container extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  directory = (path8, opts) => {
-    const ctx = this._ctx.select("directory", { path: path8, ...opts });
+  directory = (path10, opts) => {
+    const ctx = this._ctx.select("directory", { path: path10, ...opts });
     return new Directory(ctx);
   };
   dockerHealthcheck = async () => {
@@ -56485,14 +56713,14 @@ class Container extends BaseClient {
     const response = await ctx.execute();
     return response.map((r2) => new EnvVariable(ctx.copy().selectNode(r2.id, "EnvVariable")));
   };
-  exists = async (path8, opts) => {
+  exists = async (path10, opts) => {
     if (this._exists) {
       return this._exists;
     }
     const metadata = {
       expectedType: { is_enum: true, value_to_name: ExistsTypeValueToName }
     };
-    const ctx = this._ctx.select("exists", { path: path8, ...opts, __metadata: metadata });
+    const ctx = this._ctx.select("exists", { path: path10, ...opts, __metadata: metadata });
     const response = await ctx.execute();
     return response;
   };
@@ -56512,7 +56740,7 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("experimentalWithGpu", { devices });
     return new Container(ctx);
   };
-  export = async (path8, opts) => {
+  export = async (path10, opts) => {
     if (this._export) {
       return this._export;
     }
@@ -56520,7 +56748,7 @@ class Container extends BaseClient {
       forcedCompression: { is_enum: true, value_to_name: ImageLayerCompressionValueToName },
       mediaTypes: { is_enum: true, value_to_name: ImageMediaTypesValueToName }
     };
-    const ctx = this._ctx.select("export", { path: path8, ...opts, __metadata: metadata });
+    const ctx = this._ctx.select("export", { path: path10, ...opts, __metadata: metadata });
     const response = await ctx.execute();
     return response;
   };
@@ -56540,8 +56768,8 @@ class Container extends BaseClient {
     const response = await ctx.execute();
     return response.map((r2) => new Port(ctx.copy().selectNode(r2.id, "Port")));
   };
-  file = (path8, opts) => {
-    const ctx = this._ctx.select("file", { path: path8, ...opts });
+  file = (path10, opts) => {
+    const ctx = this._ctx.select("file", { path: path10, ...opts });
     return new File3(ctx);
   };
   from = (address, opts) => {
@@ -56626,8 +56854,8 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("shell", { ...opts });
     return new Command(ctx);
   };
-  stat = async (path8, opts) => {
-    const ctx = this._ctx.select("stat", { path: path8, ...opts }).select("id");
+  stat = async (path10, opts) => {
+    const ctx = this._ctx.select("stat", { path: path10, ...opts }).select("id");
     const response = await ctx.execute();
     if (response === null) {
       return null;
@@ -56686,8 +56914,8 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withDefaultTerminalCmd", { args, ...opts });
     return new Container(ctx);
   };
-  withDirectory = (path8, source, opts) => {
-    const ctx = this._ctx.select("withDirectory", { path: path8, source, ...opts });
+  withDirectory = (path10, source, opts) => {
+    const ctx = this._ctx.select("withDirectory", { path: path10, source, ...opts });
     return new Container(ctx);
   };
   withDockerHealthcheck = (args, opts) => {
@@ -56724,12 +56952,12 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withExposedPort", { port, ...opts, __metadata: metadata });
     return new Container(ctx);
   };
-  withFile = (path8, source, opts) => {
-    const ctx = this._ctx.select("withFile", { path: path8, source, ...opts });
+  withFile = (path10, source, opts) => {
+    const ctx = this._ctx.select("withFile", { path: path10, source, ...opts });
     return new Container(ctx);
   };
-  withFiles = (path8, sources, opts) => {
-    const ctx = this._ctx.select("withFiles", { path: path8, sources, ...opts });
+  withFiles = (path10, sources, opts) => {
+    const ctx = this._ctx.select("withFiles", { path: path10, sources, ...opts });
     return new Container(ctx);
   };
   withGpu = () => {
@@ -56740,39 +56968,39 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withLabel", { name, value });
     return new Container(ctx);
   };
-  withMountedCache = (path8, cache, opts) => {
+  withMountedCache = (path10, cache, opts) => {
     const metadata = {
       sharing: { is_enum: true, value_to_name: CacheSharingModeValueToName }
     };
-    const ctx = this._ctx.select("withMountedCache", { path: path8, cache, ...opts, __metadata: metadata });
+    const ctx = this._ctx.select("withMountedCache", { path: path10, cache, ...opts, __metadata: metadata });
     return new Container(ctx);
   };
-  withMountedDirectory = (path8, source, opts) => {
-    const ctx = this._ctx.select("withMountedDirectory", { path: path8, source, ...opts });
+  withMountedDirectory = (path10, source, opts) => {
+    const ctx = this._ctx.select("withMountedDirectory", { path: path10, source, ...opts });
     return new Container(ctx);
   };
-  withMountedFile = (path8, source, opts) => {
-    const ctx = this._ctx.select("withMountedFile", { path: path8, source, ...opts });
+  withMountedFile = (path10, source, opts) => {
+    const ctx = this._ctx.select("withMountedFile", { path: path10, source, ...opts });
     return new Container(ctx);
   };
-  withMountedFiles = (path8, sources, opts) => {
-    const ctx = this._ctx.select("withMountedFiles", { path: path8, sources, ...opts });
+  withMountedFiles = (path10, sources, opts) => {
+    const ctx = this._ctx.select("withMountedFiles", { path: path10, sources, ...opts });
     return new Container(ctx);
   };
-  withMountedSecret = (path8, source, opts) => {
-    const ctx = this._ctx.select("withMountedSecret", { path: path8, source, ...opts });
+  withMountedSecret = (path10, source, opts) => {
+    const ctx = this._ctx.select("withMountedSecret", { path: path10, source, ...opts });
     return new Container(ctx);
   };
-  withMountedTemp = (path8, opts) => {
-    const ctx = this._ctx.select("withMountedTemp", { path: path8, ...opts });
+  withMountedTemp = (path10, opts) => {
+    const ctx = this._ctx.select("withMountedTemp", { path: path10, ...opts });
     return new Container(ctx);
   };
-  withMountedVolume = (path8, volume, opts) => {
-    const ctx = this._ctx.select("withMountedVolume", { path: path8, volume, ...opts });
+  withMountedVolume = (path10, volume, opts) => {
+    const ctx = this._ctx.select("withMountedVolume", { path: path10, volume, ...opts });
     return new Container(ctx);
   };
-  withNewFile = (path8, contents, opts) => {
-    const ctx = this._ctx.select("withNewFile", { path: path8, contents, ...opts });
+  withNewFile = (path10, contents, opts) => {
+    const ctx = this._ctx.select("withNewFile", { path: path10, contents, ...opts });
     return new Container(ctx);
   };
   withRegistryAuth = (address, username, secret) => {
@@ -56803,8 +57031,8 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withSymlink", { target, linkName, ...opts });
     return new Container(ctx);
   };
-  withUnixSocket = (path8, source, opts) => {
-    const ctx = this._ctx.select("withUnixSocket", { path: path8, source, ...opts });
+  withUnixSocket = (path10, source, opts) => {
+    const ctx = this._ctx.select("withUnixSocket", { path: path10, source, ...opts });
     return new Container(ctx);
   };
   withUser = (name) => {
@@ -56815,8 +57043,8 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withVolatileVariable", { name, value });
     return new Container(ctx);
   };
-  withWorkdir = (path8, opts) => {
-    const ctx = this._ctx.select("withWorkdir", { path: path8, ...opts });
+  withWorkdir = (path10, opts) => {
+    const ctx = this._ctx.select("withWorkdir", { path: path10, ...opts });
     return new Container(ctx);
   };
   withoutAnnotation = (name) => {
@@ -56827,8 +57055,8 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withoutDefaultArgs");
     return new Container(ctx);
   };
-  withoutDirectory = (path8, opts) => {
-    const ctx = this._ctx.select("withoutDirectory", { path: path8, ...opts });
+  withoutDirectory = (path10, opts) => {
+    const ctx = this._ctx.select("withoutDirectory", { path: path10, ...opts });
     return new Container(ctx);
   };
   withoutDockerHealthcheck = () => {
@@ -56850,8 +57078,8 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withoutExposedPort", { port, ...opts, __metadata: metadata });
     return new Container(ctx);
   };
-  withoutFile = (path8, opts) => {
-    const ctx = this._ctx.select("withoutFile", { path: path8, ...opts });
+  withoutFile = (path10, opts) => {
+    const ctx = this._ctx.select("withoutFile", { path: path10, ...opts });
     return new Container(ctx);
   };
   withoutFiles = (paths, opts) => {
@@ -56862,8 +57090,8 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withoutLabel", { name });
     return new Container(ctx);
   };
-  withoutMount = (path8, opts) => {
-    const ctx = this._ctx.select("withoutMount", { path: path8, ...opts });
+  withoutMount = (path10, opts) => {
+    const ctx = this._ctx.select("withoutMount", { path: path10, ...opts });
     return new Container(ctx);
   };
   withoutRegistryAuth = (address) => {
@@ -56874,8 +57102,8 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withoutSecretVariable", { name });
     return new Container(ctx);
   };
-  withoutUnixSocket = (path8, opts) => {
-    const ctx = this._ctx.select("withoutUnixSocket", { path: path8, ...opts });
+  withoutUnixSocket = (path10, opts) => {
+    const ctx = this._ctx.select("withoutUnixSocket", { path: path10, ...opts });
     return new Container(ctx);
   };
   withoutUser = () => {
@@ -56958,12 +57186,12 @@ class CurrentModule extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  workdir = (path8, opts) => {
-    const ctx = this._ctx.select("workdir", { path: path8, ...opts });
+  workdir = (path10, opts) => {
+    const ctx = this._ctx.select("workdir", { path: path10, ...opts });
     return new Directory(ctx);
   };
-  workdirFile = (path8) => {
-    const ctx = this._ctx.select("workdirFile", { path: path8 });
+  workdirFile = (path10) => {
+    const ctx = this._ctx.select("workdirFile", { path: path10 });
     return new File3(ctx);
   };
 }
@@ -57080,8 +57308,8 @@ class Directory extends BaseClient {
     const ctx = this._ctx.select("changes", { from });
     return new Changeset(ctx);
   };
-  chown = (path8, owner) => {
-    const ctx = this._ctx.select("chown", { path: path8, owner });
+  chown = (path10, owner) => {
+    const ctx = this._ctx.select("chown", { path: path10, owner });
     return new Directory(ctx);
   };
   diff = (other) => {
@@ -57096,8 +57324,8 @@ class Directory extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  directory = (path8, opts) => {
-    const ctx = this._ctx.select("directory", { path: path8, ...opts });
+  directory = (path10, opts) => {
+    const ctx = this._ctx.select("directory", { path: path10, ...opts });
     return new Directory(ctx);
   };
   dockerBuild = (opts) => {
@@ -57109,27 +57337,27 @@ class Directory extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  exists = async (path8, opts) => {
+  exists = async (path10, opts) => {
     if (this._exists) {
       return this._exists;
     }
     const metadata = {
       expectedType: { is_enum: true, value_to_name: ExistsTypeValueToName }
     };
-    const ctx = this._ctx.select("exists", { path: path8, ...opts, __metadata: metadata });
+    const ctx = this._ctx.select("exists", { path: path10, ...opts, __metadata: metadata });
     const response = await ctx.execute();
     return response;
   };
-  export = async (path8, opts) => {
+  export = async (path10, opts) => {
     if (this._export) {
       return this._export;
     }
-    const ctx = this._ctx.select("export", { path: path8, ...opts });
+    const ctx = this._ctx.select("export", { path: path10, ...opts });
     const response = await ctx.execute();
     return response;
   };
-  file = (path8) => {
-    const ctx = this._ctx.select("file", { path: path8 });
+  file = (path10) => {
+    const ctx = this._ctx.select("file", { path: path10 });
     return new File3(ctx);
   };
   filter = (opts) => {
@@ -57162,8 +57390,8 @@ class Directory extends BaseClient {
     const response = await ctx.execute();
     return response.map((r2) => new SearchResult(ctx.copy().selectNode(r2.id, "SearchResult")));
   };
-  stat = async (path8, opts) => {
-    const ctx = this._ctx.select("stat", { path: path8, ...opts }).select("id");
+  stat = async (path10, opts) => {
+    const ctx = this._ctx.select("stat", { path: path10, ...opts }).select("id");
     const response = await ctx.execute();
     if (response === null) {
       return null;
@@ -57183,28 +57411,28 @@ class Directory extends BaseClient {
     const ctx = this._ctx.select("withChanges", { changes });
     return new Directory(ctx);
   };
-  withDirectory = (path8, source, opts) => {
-    const ctx = this._ctx.select("withDirectory", { path: path8, source, ...opts });
+  withDirectory = (path10, source, opts) => {
+    const ctx = this._ctx.select("withDirectory", { path: path10, source, ...opts });
     return new Directory(ctx);
   };
   withError = (err) => {
     const ctx = this._ctx.select("withError", { err });
     return new Directory(ctx);
   };
-  withFile = (path8, source, opts) => {
-    const ctx = this._ctx.select("withFile", { path: path8, source, ...opts });
+  withFile = (path10, source, opts) => {
+    const ctx = this._ctx.select("withFile", { path: path10, source, ...opts });
     return new Directory(ctx);
   };
-  withFiles = (path8, sources, opts) => {
-    const ctx = this._ctx.select("withFiles", { path: path8, sources, ...opts });
+  withFiles = (path10, sources, opts) => {
+    const ctx = this._ctx.select("withFiles", { path: path10, sources, ...opts });
     return new Directory(ctx);
   };
-  withNewDirectory = (path8, opts) => {
-    const ctx = this._ctx.select("withNewDirectory", { path: path8, ...opts });
+  withNewDirectory = (path10, opts) => {
+    const ctx = this._ctx.select("withNewDirectory", { path: path10, ...opts });
     return new Directory(ctx);
   };
-  withNewFile = (path8, contents, opts) => {
-    const ctx = this._ctx.select("withNewFile", { path: path8, contents, ...opts });
+  withNewFile = (path10, contents, opts) => {
+    const ctx = this._ctx.select("withNewFile", { path: path10, contents, ...opts });
     return new Directory(ctx);
   };
   withPatch = (patch, opts) => {
@@ -57233,12 +57461,12 @@ class Directory extends BaseClient {
     const ctx = this._ctx.select("withTimestamps", { timestamp });
     return new Directory(ctx);
   };
-  withoutDirectory = (path8) => {
-    const ctx = this._ctx.select("withoutDirectory", { path: path8 });
+  withoutDirectory = (path10) => {
+    const ctx = this._ctx.select("withoutDirectory", { path: path10 });
     return new Directory(ctx);
   };
-  withoutFile = (path8) => {
-    const ctx = this._ctx.select("withoutFile", { path: path8 });
+  withoutFile = (path10) => {
+    const ctx = this._ctx.select("withoutFile", { path: path10 });
     return new Directory(ctx);
   };
   withoutFiles = (paths) => {
@@ -57948,11 +58176,11 @@ class File3 extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  export = async (path8, opts) => {
+  export = async (path10, opts) => {
     if (this._export) {
       return this._export;
     }
-    const ctx = this._ctx.select("export", { path: path8, ...opts });
+    const ctx = this._ctx.select("export", { path: path10, ...opts });
     const response = await ctx.execute();
     return response;
   };
@@ -59046,12 +59274,12 @@ class Host extends BaseClient {
     const ctx = this._ctx.select("containerImage", { name });
     return new Container(ctx);
   };
-  directory = (path8, opts) => {
-    const ctx = this._ctx.select("directory", { path: path8, ...opts });
+  directory = (path10, opts) => {
+    const ctx = this._ctx.select("directory", { path: path10, ...opts });
     return new Directory(ctx);
   };
-  file = (path8, opts) => {
-    const ctx = this._ctx.select("file", { path: path8, ...opts });
+  file = (path10, opts) => {
+    const ctx = this._ctx.select("file", { path: path10, ...opts });
     return new File3(ctx);
   };
   findUp = async (name, opts) => {
@@ -59070,8 +59298,8 @@ class Host extends BaseClient {
     const ctx = this._ctx.select("tunnel", { service, ...opts });
     return new Service(ctx);
   };
-  unixSocket = (path8) => {
-    const ctx = this._ctx.select("unixSocket", { path: path8 });
+  unixSocket = (path10) => {
+    const ctx = this._ctx.select("unixSocket", { path: path10 });
     return new Socket(ctx);
   };
 }
@@ -59324,8 +59552,8 @@ class JSONValue extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  field = (path8) => {
-    const ctx = this._ctx.select("field", { path: path8 });
+  field = (path10) => {
+    const ctx = this._ctx.select("field", { path: path10 });
     return new JSONValue(ctx);
   };
   fields = async () => {
@@ -59349,8 +59577,8 @@ class JSONValue extends BaseClient {
     const ctx = this._ctx.select("withContents", { contents });
     return new JSONValue(ctx);
   };
-  withField = (path8, value) => {
-    const ctx = this._ctx.select("withField", { path: path8, value });
+  withField = (path10, value) => {
+    const ctx = this._ctx.select("withField", { path: path10, value });
     return new JSONValue(ctx);
   };
   with = (arg) => {
@@ -60368,8 +60596,8 @@ class ModuleSource extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  directory = (path8) => {
-    const ctx = this._ctx.select("directory", { path: path8 });
+  directory = (path10) => {
+    const ctx = this._ctx.select("directory", { path: path10 });
     return new Directory(ctx);
   };
   engineVersion = async () => {
@@ -60554,8 +60782,8 @@ class ModuleSource extends BaseClient {
     const ctx = this._ctx.select("withSdk", { source });
     return new ModuleSource(ctx);
   };
-  withSourceSubpath = (path8) => {
-    const ctx = this._ctx.select("withSourceSubpath", { path: path8 });
+  withSourceSubpath = (path10) => {
+    const ctx = this._ctx.select("withSourceSubpath", { path: path10 });
     return new ModuleSource(ctx);
   };
   withToolchains = (toolchains) => {
@@ -60582,8 +60810,8 @@ class ModuleSource extends BaseClient {
     const ctx = this._ctx.select("withoutBlueprint");
     return new ModuleSource(ctx);
   };
-  withoutClient = (path8) => {
-    const ctx = this._ctx.select("withoutClient", { path: path8 });
+  withoutClient = (path10) => {
+    const ctx = this._ctx.select("withoutClient", { path: path10 });
     return new ModuleSource(ctx);
   };
   withoutDependencies = (dependencies) => {
@@ -61804,8 +62032,8 @@ class Workspace extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  directory = (path8, opts) => {
-    const ctx = this._ctx.select("directory", { path: path8, ...opts });
+  directory = (path10, opts) => {
+    const ctx = this._ctx.select("directory", { path: path10, ...opts });
     return new Directory(ctx);
   };
   entrypoint = async () => {
@@ -61828,8 +62056,8 @@ class Workspace extends BaseClient {
     const ctx = this._ctx.select("export", { ...opts });
     await ctx.execute();
   };
-  file = (path8) => {
-    const ctx = this._ctx.select("file", { path: path8 });
+  file = (path10) => {
+    const ctx = this._ctx.select("file", { path: path10 });
     return new File3(ctx);
   };
   findRoots = async (opts) => {
@@ -61874,8 +62102,8 @@ class Workspace extends BaseClient {
     const ctx = this._ctx.select("module", { name });
     return new WorkspaceModule(ctx);
   };
-  moduleSource = (path8) => {
-    const ctx = this._ctx.select("moduleSource", { path: path8 });
+  moduleSource = (path10) => {
+    const ctx = this._ctx.select("moduleSource", { path: path10 });
     return new ModuleSource(ctx);
   };
   modules = async () => {
@@ -61940,16 +62168,16 @@ class Workspace extends BaseClient {
     const ctx = this._ctx.select("withConfigValue", { key, value, ...opts });
     return new Workspace(ctx);
   };
-  withDirectory = (path8, source) => {
-    const ctx = this._ctx.select("withDirectory", { path: path8, source });
+  withDirectory = (path10, source) => {
+    const ctx = this._ctx.select("withDirectory", { path: path10, source });
     return new Workspace(ctx);
   };
   withEntrypoint = (name) => {
     const ctx = this._ctx.select("withEntrypoint", { name });
     return new Workspace(ctx);
   };
-  withFile = (path8, source, opts) => {
-    const ctx = this._ctx.select("withFile", { path: path8, source, ...opts });
+  withFile = (path10, source, opts) => {
+    const ctx = this._ctx.select("withFile", { path: path10, source, ...opts });
     return new Workspace(ctx);
   };
   withInitModule = (sdk, opts) => {
@@ -61968,20 +62196,20 @@ class Workspace extends BaseClient {
     const ctx = this._ctx.select("withModule", { ref, ...opts });
     return new Workspace(ctx);
   };
-  withMountedDirectory = (path8, source) => {
-    const ctx = this._ctx.select("withMountedDirectory", { path: path8, source });
+  withMountedDirectory = (path10, source) => {
+    const ctx = this._ctx.select("withMountedDirectory", { path: path10, source });
     return new Workspace(ctx);
   };
-  withMountedFile = (path8, source) => {
-    const ctx = this._ctx.select("withMountedFile", { path: path8, source });
+  withMountedFile = (path10, source) => {
+    const ctx = this._ctx.select("withMountedFile", { path: path10, source });
     return new Workspace(ctx);
   };
-  withNewDirectory = (path8, source) => {
-    const ctx = this._ctx.select("withNewDirectory", { path: path8, source });
+  withNewDirectory = (path10, source) => {
+    const ctx = this._ctx.select("withNewDirectory", { path: path10, source });
     return new Workspace(ctx);
   };
-  withNewFile = (path8, contents, opts) => {
-    const ctx = this._ctx.select("withNewFile", { path: path8, contents, ...opts });
+  withNewFile = (path10, contents, opts) => {
+    const ctx = this._ctx.select("withNewFile", { path: path10, contents, ...opts });
     return new Workspace(ctx);
   };
   withPatchFile = (patch, opts) => {
@@ -62015,8 +62243,8 @@ class Workspace extends BaseClient {
     const ctx = this._ctx.select("withUserConfig");
     return new Workspace(ctx);
   };
-  withWorkdir = (path8) => {
-    const ctx = this._ctx.select("withWorkdir", { path: path8 });
+  withWorkdir = (path10) => {
+    const ctx = this._ctx.select("withWorkdir", { path: path10 });
     return new Workspace(ctx);
   };
   withoutClient = (module_, opts) => {
@@ -62034,16 +62262,16 @@ class Workspace extends BaseClient {
     const ctx = this._ctx.select("withoutConfigValue", { key, ...opts });
     return new Workspace(ctx);
   };
-  withoutDirectory = (path8) => {
-    const ctx = this._ctx.select("withoutDirectory", { path: path8 });
+  withoutDirectory = (path10) => {
+    const ctx = this._ctx.select("withoutDirectory", { path: path10 });
     return new Workspace(ctx);
   };
   withoutEntrypoint = () => {
     const ctx = this._ctx.select("withoutEntrypoint");
     return new Workspace(ctx);
   };
-  withoutFile = (path8) => {
-    const ctx = this._ctx.select("withoutFile", { path: path8 });
+  withoutFile = (path10) => {
+    const ctx = this._ctx.select("withoutFile", { path: path10 });
     return new Workspace(ctx);
   };
   withoutFiles = (paths) => {
@@ -62058,8 +62286,8 @@ class Workspace extends BaseClient {
     const ctx = this._ctx.select("withoutModule", { name, ...opts });
     return new Workspace(ctx);
   };
-  withoutMount = (path8) => {
-    const ctx = this._ctx.select("withoutMount", { path: path8 });
+  withoutMount = (path10) => {
+    const ctx = this._ctx.select("withoutMount", { path: path10 });
     return new Workspace(ctx);
   };
   withoutSdk = (name, opts) => {
@@ -62429,8 +62657,8 @@ class WorkspaceSDK extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  scopeSetting = async (path8, key) => {
-    const ctx = this._ctx.select("scopeSetting", { path: path8, key }).select("id");
+  scopeSetting = async (path10, key) => {
+    const ctx = this._ctx.select("scopeSetting", { path: path10, key }).select("id");
     const response = await ctx.execute();
     if (response === null) {
       return null;
@@ -62441,15 +62669,15 @@ class WorkspaceSDK extends BaseClient {
 var dag = new Client;
 
 // src/module/introspector/typescript_module/declarations.ts
-import ts2 from "typescript";
+import ts3 from "typescript";
 var isDeclarationOf = {
-  [ts2.SyntaxKind.ClassDeclaration]: ts2.isClassDeclaration,
-  [ts2.SyntaxKind.MethodDeclaration]: ts2.isMethodDeclaration,
-  [ts2.SyntaxKind.PropertyDeclaration]: ts2.isPropertyDeclaration,
-  [ts2.SyntaxKind.FunctionDeclaration]: ts2.isFunctionDeclaration,
-  [ts2.SyntaxKind.EnumDeclaration]: ts2.isEnumDeclaration,
-  [ts2.SyntaxKind.InterfaceDeclaration]: ts2.isInterfaceDeclaration,
-  [ts2.SyntaxKind.TypeAliasDeclaration]: ts2.isTypeAliasDeclaration
+  [ts3.SyntaxKind.ClassDeclaration]: ts3.isClassDeclaration,
+  [ts3.SyntaxKind.MethodDeclaration]: ts3.isMethodDeclaration,
+  [ts3.SyntaxKind.PropertyDeclaration]: ts3.isPropertyDeclaration,
+  [ts3.SyntaxKind.FunctionDeclaration]: ts3.isFunctionDeclaration,
+  [ts3.SyntaxKind.EnumDeclaration]: ts3.isEnumDeclaration,
+  [ts3.SyntaxKind.InterfaceDeclaration]: ts3.isInterfaceDeclaration,
+  [ts3.SyntaxKind.TypeAliasDeclaration]: ts3.isTypeAliasDeclaration
 };
 
 // src/module/introspector/typescript_module/ast.ts
@@ -62460,14 +62688,14 @@ function sdkPathAliases(generatedClientFiles) {
   if (firstClientFile === undefined) {
     return;
   }
-  const sdkDir = path8.dirname(firstClientFile);
+  const sdkDir = path10.dirname(firstClientFile);
   const aliases = {
-    "@dagger.io/core": [path8.join(sdkDir, CLIENT_GEN_FILE)],
-    "@dagger.io/dagger": [path8.join(sdkDir, "index.ts")],
-    "@dagger.io/dagger/telemetry": [path8.join(sdkDir, "telemetry.ts")]
+    "@dagger.io/core": [path10.join(sdkDir, CLIENT_GEN_FILE)],
+    "@dagger.io/dagger": [path10.join(sdkDir, "index.ts")],
+    "@dagger.io/dagger/telemetry": [path10.join(sdkDir, "telemetry.ts")]
   };
   for (const file of generatedClientFiles) {
-    const name = path8.basename(file, GENERATED_CLIENT_SUFFIX);
+    const name = path10.basename(file, GENERATED_CLIENT_SUFFIX);
     if (name === "client" || name === "loader") {
       continue;
     }
@@ -62485,12 +62713,12 @@ class AST {
   constructor(files2, userModule2, generatedClientFiles = []) {
     this.files = files2;
     this.userModule = userModule2;
-    this.files = files2.map((f3) => path8.resolve(f3));
-    this.generatedClientFiles = new Set(generatedClientFiles.map((f3) => path8.resolve(f3)));
-    const program = ts3.createProgram(files2, {
+    this.files = files2.map((f3) => path10.resolve(f3));
+    this.generatedClientFiles = new Set(generatedClientFiles.map((f3) => path10.resolve(f3)));
+    const program = ts4.createProgram(files2, {
       experimentalDecorators: true,
-      moduleResolution: ts3.ModuleResolutionKind.Node10,
-      target: ts3.ScriptTarget.ES2022,
+      moduleResolution: ts4.ModuleResolutionKind.Node10,
+      target: ts4.ScriptTarget.ES2022,
       paths: sdkPathAliases(this.generatedClientFiles)
     });
     this.checker = program.getTypeChecker();
@@ -62498,18 +62726,18 @@ class AST {
   }
   isGeneratedClientFile(fileName) {
     if (this.generatedClientFiles.size > 0) {
-      return this.generatedClientFiles.has(path8.resolve(fileName));
+      return this.generatedClientFiles.has(path10.resolve(fileName));
     }
     return fileName.endsWith(GENERATED_CLIENT_SUFFIX);
   }
   coreTypeNames() {
     const names = new Set;
     for (const sourceFile of this.sourceFiles) {
-      if (!this.isGeneratedClientFile(sourceFile.fileName) || path8.basename(sourceFile.fileName) !== CLIENT_GEN_FILE) {
+      if (!this.isGeneratedClientFile(sourceFile.fileName) || path10.basename(sourceFile.fileName) !== CLIENT_GEN_FILE) {
         continue;
       }
-      ts3.forEachChild(sourceFile, (node) => {
-        if (!ts3.isClassDeclaration(node) && !ts3.isEnumDeclaration(node)) {
+      ts4.forEachChild(sourceFile, (node) => {
+        if (!ts4.isClassDeclaration(node) && !ts4.isEnumDeclaration(node)) {
           return;
         }
         const name = node.name?.getText();
@@ -62523,10 +62751,10 @@ class AST {
   findResolvedNodeByName(name, kind2) {
     let result;
     for (const sourceFile of this.sourceFiles) {
-      ts3.forEachChild(sourceFile, (node) => {
+      ts4.forEachChild(sourceFile, (node) => {
         if (result !== undefined)
           return;
-        if (!this.isGeneratedClientFile(sourceFile.fileName) && !this.files.includes(path8.resolve(sourceFile.fileName))) {
+        if (!this.isGeneratedClientFile(sourceFile.fileName) && !this.files.includes(path10.resolve(sourceFile.fileName))) {
           return;
         }
         if (kind2 !== undefined && node.kind === kind2) {
@@ -62556,8 +62784,8 @@ class AST {
   findAllDeclarations(kind2) {
     const results = [];
     for (const sourceFile of this.sourceFiles) {
-      ts3.forEachChild(sourceFile, (node) => {
-        if (!this.isGeneratedClientFile(sourceFile.fileName) && !this.files.includes(path8.resolve(sourceFile.fileName))) {
+      ts4.forEachChild(sourceFile, (node) => {
+        if (!this.isGeneratedClientFile(sourceFile.fileName) && !this.files.includes(path10.resolve(sourceFile.fileName))) {
           return;
         }
         if (kind2 !== undefined && node.kind === kind2) {
@@ -62590,17 +62818,17 @@ class AST {
   }
   static getNodePosition(node) {
     const sourceFile = node.getSourceFile();
-    const position = ts3.getLineAndCharacterOfPosition(sourceFile, node.getStart());
+    const position = ts4.getLineAndCharacterOfPosition(sourceFile, node.getStart());
     return `${sourceFile.fileName}:${position.line}:${position.character}`;
   }
   static getNodeLocation(node) {
     const sourceFile = node.getSourceFile();
     const targetNode = node.name ?? node;
-    const position = ts3.getLineAndCharacterOfPosition(sourceFile, targetNode.getStart(sourceFile));
-    const pathParts = path8.resolve(sourceFile.fileName).split(path8.sep);
+    const position = ts4.getLineAndCharacterOfPosition(sourceFile, targetNode.getStart(sourceFile));
+    const pathParts = path10.resolve(sourceFile.fileName).split(path10.sep);
     const srcIndex = pathParts.indexOf("src", 2);
     return {
-      filepath: pathParts.slice(srcIndex).join(path8.sep),
+      filepath: pathParts.slice(srcIndex).join(path10.sep),
       line: position.line + 1,
       column: position.character + 1
     };
@@ -62609,7 +62837,7 @@ class AST {
     return this.getSymbolDoc(symbol).description;
   }
   getSymbolDoc(symbol) {
-    const description = ts3.displayPartsToString(symbol.getDocumentationComment(this.checker)).trim();
+    const description = ts4.displayPartsToString(symbol.getDocumentationComment(this.checker)).trim();
     let deprecated;
     let hasDeprecatedTag = false;
     for (const tag of symbol.getJsDocTags()) {
@@ -62646,7 +62874,7 @@ class AST {
     return this.checker.getSymbolAtLocation(node);
   }
   isNodeDecoratedWith(node, daggerDecorator) {
-    const decorators = ts3.getDecorators(node);
+    const decorators = ts4.getDecorators(node);
     if (!decorators) {
       return false;
     }
@@ -62654,13 +62882,13 @@ class AST {
     if (!decorator) {
       return false;
     }
-    if (!ts3.isCallExpression(decorator.expression)) {
+    if (!ts4.isCallExpression(decorator.expression)) {
       throw new IntrospectionError2(`decorator at ${AST.getNodePosition(node)} should be a call expression, please use ${daggerDecorator}() instead.`);
     }
     return true;
   }
   getDecoratorArgument(node, daggerDecorator, type, position = 0) {
-    const decorators = ts3.getDecorators(node);
+    const decorators = ts4.getDecorators(node);
     if (!decorators) {
       return;
     }
@@ -62680,12 +62908,12 @@ class AST {
     }
   }
   resolveDecoratorArgumentValue(expression2) {
-    if (ts3.isObjectLiteralExpression(expression2)) {
+    if (ts4.isObjectLiteralExpression(expression2)) {
       const result = {};
       for (const property of expression2.properties) {
-        if (ts3.isPropertyAssignment(property)) {
+        if (ts4.isPropertyAssignment(property)) {
           result[this.getPropertyName(property.name)] = this.resolveParameterDefaultValue(property.initializer);
-        } else if (ts3.isShorthandPropertyAssignment(property)) {
+        } else if (ts4.isShorthandPropertyAssignment(property)) {
           result[property.name.getText()] = this.resolveParameterDefaultValue(property.name);
         }
       }
@@ -62694,7 +62922,7 @@ class AST {
     return this.resolveParameterDefaultValue(expression2);
   }
   getPropertyName(name) {
-    if (ts3.isStringLiteral(name) || ts3.isNumericLiteral(name)) {
+    if (ts4.isStringLiteral(name) || ts4.isNumericLiteral(name)) {
       return name.text;
     }
     return name.getText();
@@ -62730,17 +62958,17 @@ class AST {
     return this.stringTypeToUnwrappedType(stringType);
   }
   unwrapNullable(type) {
-    if (type.flags & ts3.TypeFlags.Union) {
+    if (type.flags & ts4.TypeFlags.Union) {
       return this.checker.getNonNullableType(type);
     }
     return type;
   }
   awaitedType(type) {
-    if (!(type.flags & ts3.TypeFlags.Object)) {
+    if (!(type.flags & ts4.TypeFlags.Object)) {
       return type;
     }
     const objectType = type;
-    if (!(objectType.objectFlags & ts3.ObjectFlags.Reference)) {
+    if (!(objectType.objectFlags & ts4.ObjectFlags.Reference)) {
       return type;
     }
     if (type.symbol?.getName() !== "Promise") {
@@ -62754,25 +62982,25 @@ class AST {
     if (!resolved.isUnion()) {
       return false;
     }
-    return resolved.types.some((member) => (member.flags & (ts3.TypeFlags.Null | ts3.TypeFlags.Undefined)) !== 0);
+    return resolved.types.some((member) => (member.flags & (ts4.TypeFlags.Null | ts4.TypeFlags.Undefined)) !== 0);
   }
   tsTypeToTypeDef(node, type) {
     type = this.unwrapNullable(type);
-    if (type.flags & ts3.TypeFlags.String)
+    if (type.flags & ts4.TypeFlags.String)
       return { kind: "STRING_KIND" /* StringKind */ };
-    if (type.flags & ts3.TypeFlags.Number) {
+    if (type.flags & ts4.TypeFlags.Number) {
       if (node.getText().includes("float")) {
         return { kind: "FLOAT_KIND" /* FloatKind */ };
       }
       return { kind: "INTEGER_KIND" /* IntegerKind */ };
     }
-    if (type.flags & ts3.TypeFlags.Boolean)
+    if (type.flags & ts4.TypeFlags.Boolean)
       return { kind: "BOOLEAN_KIND" /* BooleanKind */ };
-    if (type.flags & ts3.TypeFlags.Void)
+    if (type.flags & ts4.TypeFlags.Void)
       return { kind: "VOID_KIND" /* VoidKind */ };
-    if (type.flags & ts3.TypeFlags.Object) {
+    if (type.flags & ts4.TypeFlags.Object) {
       const objectType = type;
-      if (objectType.objectFlags & ts3.ObjectFlags.Reference) {
+      if (objectType.objectFlags & ts4.ObjectFlags.Reference) {
         const typeArguments = this.checker.getTypeArguments(type);
         switch (typeArguments.length) {
           case 0:
@@ -62816,7 +63044,7 @@ class AST {
       return;
     }
     const resolveLiteral = (t2) => {
-      if (t2.flags & ts3.TypeFlags.BooleanLiteral) {
+      if (t2.flags & ts4.TypeFlags.BooleanLiteral) {
         const intrinsic = t2;
         switch (intrinsic.intrinsicName) {
           case "true":
@@ -62825,7 +63053,7 @@ class AST {
             return false;
         }
       }
-      if (t2.flags & (ts3.TypeFlags.EnumLiteral | ts3.TypeFlags.StringLiteral | ts3.TypeFlags.NumberLiteral | ts3.TypeFlags.BigIntLiteral)) {
+      if (t2.flags & (ts4.TypeFlags.EnumLiteral | ts4.TypeFlags.StringLiteral | ts4.TypeFlags.NumberLiteral | ts4.TypeFlags.BigIntLiteral)) {
         const literal = t2;
         if (literal.value !== undefined) {
           return literal.value;
@@ -62855,19 +63083,19 @@ class AST {
   resolveParameterDefaultValue(expression) {
     const kind = expression.kind;
     switch (kind) {
-      case ts3.SyntaxKind.StringLiteral:
+      case ts4.SyntaxKind.StringLiteral:
         return `${eval(expression.getText())}`;
-      case ts3.SyntaxKind.NumericLiteral:
+      case ts4.SyntaxKind.NumericLiteral:
         return parseInt(expression.getText());
-      case ts3.SyntaxKind.TrueKeyword:
+      case ts4.SyntaxKind.TrueKeyword:
         return true;
-      case ts3.SyntaxKind.FalseKeyword:
+      case ts4.SyntaxKind.FalseKeyword:
         return false;
-      case ts3.SyntaxKind.NullKeyword:
+      case ts4.SyntaxKind.NullKeyword:
         return null;
-      case ts3.SyntaxKind.ArrayLiteralExpression:
+      case ts4.SyntaxKind.ArrayLiteralExpression:
         return eval(expression.getText());
-      case ts3.SyntaxKind.Identifier: {
+      case ts4.SyntaxKind.Identifier: {
         const symbol = this.checker.getSymbolAtLocation(expression);
         if (!symbol) {
           throw new IntrospectionError2(`could not resolve default value reference to the variable: '${expression.getText()}' from ${AST.getNodePosition(expression)}. Is it exported by the module?`);
@@ -62877,27 +63105,27 @@ class AST {
           this.warnUnresolvedDefaultValue(expression);
           return;
         }
-        if (ts3.isVariableDeclaration(decl) && decl.initializer) {
+        if (ts4.isVariableDeclaration(decl) && decl.initializer) {
           return this.resolveParameterDefaultValue(decl.initializer);
         }
-        if (ts3.isEnumMember(decl)) {
+        if (ts4.isEnumMember(decl)) {
           const val = this.checker.getConstantValue(decl);
           if (val !== undefined)
             return val;
           if (decl.initializer)
             return this.resolveParameterDefaultValue(decl.initializer);
         }
-        if (ts3.isImportSpecifier(decl)) {
+        if (ts4.isImportSpecifier(decl)) {
           const aliased = this.checker.getAliasedSymbol(symbol);
           const aliasedDecl = aliased?.valueDeclaration ?? aliased?.declarations?.[0];
-          if (aliasedDecl && ts3.isVariableDeclaration(aliasedDecl) && aliasedDecl.initializer) {
+          if (aliasedDecl && ts4.isVariableDeclaration(aliasedDecl) && aliasedDecl.initializer) {
             return this.resolveParameterDefaultValue(aliasedDecl.initializer);
           }
         }
         this.warnUnresolvedDefaultValue(expression);
         return;
       }
-      case ts3.SyntaxKind.PropertyAccessExpression: {
+      case ts4.SyntaxKind.PropertyAccessExpression: {
         const propertyAccess = expression;
         const directConstant = this.checker.getConstantValue(propertyAccess);
         if (directConstant !== undefined) {
@@ -62908,7 +63136,7 @@ class AST {
           const declarations = nameSymbol.declarations ?? [];
           const decls = nameSymbol.valueDeclaration ? [nameSymbol.valueDeclaration, ...declarations] : declarations;
           for (const decl of decls) {
-            if (ts3.isEnumMember(decl)) {
+            if (ts4.isEnumMember(decl)) {
               const val = this.checker.getConstantValue(decl);
               if (val !== undefined) {
                 return val;
@@ -63120,7 +63348,7 @@ class DaggerArgument extends Locatable {
     if (!this.node.type) {
       return false;
     }
-    if (ts4.isUnionTypeNode(this.node.type)) {
+    if (ts5.isUnionTypeNode(this.node.type)) {
       for (const _type of this.node.type.types) {
         if (_type.getText() === "null") {
           return true;
@@ -63273,7 +63501,7 @@ class DaggerEnum extends Locatable {
   }
 }
 // src/module/introspector/dagger_module/enumClass.ts
-import ts5 from "typescript";
+import ts6 from "typescript";
 class DaggerEnumClassValue extends Locatable {
   node;
   ast;
@@ -63326,7 +63554,7 @@ class DaggerEnumClass extends Locatable {
     this.description = this.ast.getDocFromSymbol(this.symbol);
     const properties = this.node.members;
     for (const property of properties) {
-      if (ts5.isPropertyDeclaration(property)) {
+      if (ts6.isPropertyDeclaration(property)) {
         const value = new DaggerEnumClassValue(property, this.ast);
         this.values[value.name] = value;
       }
@@ -63450,13 +63678,13 @@ class DaggerFunction extends Locatable {
   }
 }
 // src/module/introspector/dagger_module/module.ts
-import ts10 from "typescript";
+import ts11 from "typescript";
 
 // src/module/introspector/dagger_module/interface.ts
-import ts7 from "typescript";
+import ts8 from "typescript";
 
 // src/module/introspector/dagger_module/interfaceFunction.ts
-import ts6 from "typescript";
+import ts7 from "typescript";
 class DaggerInterfaceFunction extends Locatable {
   node;
   ast;
@@ -63483,7 +63711,7 @@ class DaggerInterfaceFunction extends Locatable {
     const { description, deprecated } = this.ast.getSymbolDoc(this.symbol);
     this.description = description;
     this.deprecated = deprecated;
-    const nodeType = this.node.type && ts6.isFunctionTypeNode(this.node.type) ? this.node.type : this.node;
+    const nodeType = this.node.type && ts7.isFunctionTypeNode(this.node.type) ? this.node.type : this.node;
     const signature = this.ast.getSignatureFromFunctionOrThrow(nodeType);
     for (const parameter of nodeType.parameters) {
       this.arguments[parameter.name.getText()] = new DaggerArgument(parameter, this.ast);
@@ -63555,10 +63783,10 @@ class DaggerInterface extends Locatable {
     this.symbol = this.ast.getSymbolOrThrow(this.node.name);
     this.description = this.ast.getDocFromSymbol(this.symbol);
     for (const member of this.node.members) {
-      if (!ts7.isPropertySignature(member) && !ts7.isMethodSignature(member)) {
+      if (!ts8.isPropertySignature(member) && !ts8.isMethodSignature(member)) {
         continue;
       }
-      if (member.type && ts7.isFunctionTypeNode(member.type) || ts7.isMethodSignature(member)) {
+      if (member.type && ts8.isFunctionTypeNode(member.type) || ts8.isMethodSignature(member)) {
         const daggerInterfaceFunction = new DaggerInterfaceFunction(member, this.ast);
         this.functions[daggerInterfaceFunction.name] = daggerInterfaceFunction;
         continue;
@@ -63587,7 +63815,7 @@ class DaggerInterface extends Locatable {
 }
 
 // src/module/introspector/dagger_module/object.ts
-import ts8 from "typescript";
+import ts9 from "typescript";
 
 // src/module/introspector/dagger_module/property.ts
 class DaggerProperty extends Locatable {
@@ -63699,9 +63927,9 @@ class DaggerObject extends Locatable {
     if (!this.isCollection && !this.ast.isNodeDecoratedWith(node, OBJECT_DECORATOR)) {
       throw new IntrospectionError2(`class ${this.name} at ${AST.getNodePosition(node)} is used by the module but not exposed with a dagger decorator.`);
     }
-    const modifiers = ts8.getCombinedModifierFlags(this.node);
-    this.isExported = (modifiers & ts8.ModifierFlags.Export) !== 0;
-    this.isDefaultExport = (modifiers & ts8.ModifierFlags.Default) !== 0;
+    const modifiers = ts9.getCombinedModifierFlags(this.node);
+    this.isExported = (modifiers & ts9.ModifierFlags.Export) !== 0;
+    this.isDefaultExport = (modifiers & ts9.ModifierFlags.Default) !== 0;
     if (!this.isExported) {
       console.warn(`missing export in class ${this.name} at ${AST.getNodePosition(node)} but it's used by the module.`);
     }
@@ -63710,16 +63938,16 @@ class DaggerObject extends Locatable {
     this.description = description;
     this.deprecated = deprecated;
     for (const member of this.node.members) {
-      if (ts8.isPropertyDeclaration(member)) {
+      if (ts9.isPropertyDeclaration(member)) {
         const property = new DaggerProperty(member, this.ast);
         this.properties[property.alias ?? property.name] = property;
         continue;
       }
-      if (ts8.isConstructorDeclaration(member)) {
+      if (ts9.isConstructorDeclaration(member)) {
         this._constructor = new DaggerConstructor(member, this.ast);
         continue;
       }
-      if (ts8.isMethodDeclaration(member) && (this.ast.isNodeDecoratedWith(member, FUNCTION_DECORATOR) || this.ast.isNodeDecoratedWith(member, GET_DECORATOR))) {
+      if (ts9.isMethodDeclaration(member) && (this.ast.isNodeDecoratedWith(member, FUNCTION_DECORATOR) || this.ast.isNodeDecoratedWith(member, GET_DECORATOR))) {
         const daggerFunction = new DaggerFunction(member, this.ast);
         this.methods[daggerFunction.alias ?? daggerFunction.name] = daggerFunction;
         continue;
@@ -63799,7 +64027,7 @@ class DaggerObject extends Locatable {
 }
 
 // src/module/introspector/dagger_module/typeObject.ts
-import ts9 from "typescript";
+import ts10 from "typescript";
 
 // src/module/introspector/dagger_module/typeObjectProperty.ts
 class DaggerObjectTypeProperty extends Locatable {
@@ -63886,7 +64114,7 @@ class DaggerTypeObject extends Locatable {
     this.description = description;
     this.deprecated = deprecated;
     const type = this.ast.getTypeFromTypeAlias(this.node);
-    if (type.flags & ts9.TypeFlags.Object) {
+    if (type.flags & ts10.TypeFlags.Object) {
       const objectType = type;
       const properties = objectType.getProperties();
       for (const property of properties) {
@@ -63925,13 +64153,13 @@ class DaggerTypeObject extends Locatable {
 
 // src/module/introspector/dagger_module/module.ts
 function declarationKind(node) {
-  if (ts10.isClassDeclaration(node)) {
+  if (ts11.isClassDeclaration(node)) {
     return "class";
   }
-  if (ts10.isEnumDeclaration(node)) {
+  if (ts11.isEnumDeclaration(node)) {
     return "enum";
   }
-  if (ts10.isInterfaceDeclaration(node)) {
+  if (ts11.isInterfaceDeclaration(node)) {
     return "interface";
   }
   return "type alias";
@@ -63976,7 +64204,7 @@ class DaggerModule {
       if (this.references[reference]) {
         continue;
       }
-      const classRef = this.ast.findResolvedNodeByName(reference, ts10.SyntaxKind.ClassDeclaration);
+      const classRef = this.ast.findResolvedNodeByName(reference, ts11.SyntaxKind.ClassDeclaration);
       if (classRef) {
         if (this.ast.isGeneratedClientFile(classRef.file.fileName)) {
           this.references[reference] = {
@@ -64006,7 +64234,7 @@ class DaggerModule {
         }
         throw new IntrospectionError2(`class ${reference} in ${AST.getNodePosition(classRef.node)} is used by the module but not exposed with a dagger decorator.`);
       }
-      const enumRef = this.ast.findResolvedNodeByName(reference, ts10.SyntaxKind.EnumDeclaration);
+      const enumRef = this.ast.findResolvedNodeByName(reference, ts11.SyntaxKind.EnumDeclaration);
       if (enumRef) {
         if (this.ast.isGeneratedClientFile(enumRef.file.fileName)) {
           this.references[reference] = {
@@ -64023,7 +64251,7 @@ class DaggerModule {
         };
         continue;
       }
-      const interfaceRef = this.ast.findResolvedNodeByName(reference, ts10.SyntaxKind.InterfaceDeclaration);
+      const interfaceRef = this.ast.findResolvedNodeByName(reference, ts11.SyntaxKind.InterfaceDeclaration);
       if (interfaceRef) {
         const daggerInterface = new DaggerInterface(interfaceRef.node, this.ast);
         this.interfaces[daggerInterface.name] = daggerInterface;
@@ -64034,7 +64262,7 @@ class DaggerModule {
         this.resolveReferences(daggerInterface.getReferences());
         continue;
       }
-      const typeAliasRef = this.ast.findResolvedNodeByName(reference, ts10.SyntaxKind.TypeAliasDeclaration);
+      const typeAliasRef = this.ast.findResolvedNodeByName(reference, ts11.SyntaxKind.TypeAliasDeclaration);
       if (typeAliasRef) {
         this.resolveTypeAlias(reference, typeAliasRef);
         continue;
@@ -64053,33 +64281,33 @@ class DaggerModule {
   }
   resolveTypeAlias(reference, typeAlias) {
     const type = this.ast.getTypeFromTypeAlias(typeAlias.node);
-    if (type.flags & ts10.TypeFlags.String) {
+    if (type.flags & ts11.TypeFlags.String) {
       this.references[reference] = { kind: "STRING_KIND" /* StringKind */ };
       return;
     }
-    if (type.flags & ts10.TypeFlags.Number) {
+    if (type.flags & ts11.TypeFlags.Number) {
       this.references[reference] = { kind: "INTEGER_KIND" /* IntegerKind */ };
       return;
     }
-    if (type.flags & ts10.TypeFlags.Boolean) {
+    if (type.flags & ts11.TypeFlags.Boolean) {
       this.references[reference] = { kind: "BOOLEAN_KIND" /* BooleanKind */ };
       return;
     }
-    if (type.flags & ts10.TypeFlags.Void) {
+    if (type.flags & ts11.TypeFlags.Void) {
       this.references[reference] = { kind: "VOID_KIND" /* VoidKind */ };
       return;
     }
-    if (type.flags & ts10.TypeFlags.Intersection) {
+    if (type.flags & ts11.TypeFlags.Intersection) {
       this.references[reference] = {
         kind: "SCALAR_KIND" /* ScalarKind */,
         name: reference
       };
       return;
     }
-    if (type.flags & ts10.TypeFlags.Union) {
+    if (type.flags & ts11.TypeFlags.Union) {
       throw new IntrospectionError2(`Unsupported union type alias '${reference}' in ${typeAlias.file.fileName}. ` + `Declare an enum for a set of allowed values, or use a supported type.`);
     }
-    if (type.flags & ts10.TypeFlags.Object) {
+    if (type.flags & ts11.TypeFlags.Object) {
       if (this.ast.isGeneratedClientFile(typeAlias.file.fileName)) {
         this.references[reference] = {
           kind: "OBJECT_KIND" /* ObjectKind */,
@@ -64104,10 +64332,10 @@ class DaggerModule {
       return;
     }
     const declarations = [
-      ...this.ast.findAllDeclarations(ts10.SyntaxKind.ClassDeclaration),
-      ...this.ast.findAllDeclarations(ts10.SyntaxKind.EnumDeclaration),
-      ...this.ast.findAllDeclarations(ts10.SyntaxKind.InterfaceDeclaration),
-      ...this.ast.findAllDeclarations(ts10.SyntaxKind.TypeAliasDeclaration)
+      ...this.ast.findAllDeclarations(ts11.SyntaxKind.ClassDeclaration),
+      ...this.ast.findAllDeclarations(ts11.SyntaxKind.EnumDeclaration),
+      ...this.ast.findAllDeclarations(ts11.SyntaxKind.InterfaceDeclaration),
+      ...this.ast.findAllDeclarations(ts11.SyntaxKind.TypeAliasDeclaration)
     ];
     for (const { node, file } of declarations) {
       const name = node.name?.getText();
@@ -64135,7 +64363,7 @@ class DaggerModule {
     }
   }
   findClasses() {
-    const allClassDeclarations = this.ast.findAllDeclarations(ts10.SyntaxKind.ClassDeclaration);
+    const allClassDeclarations = this.ast.findAllDeclarations(ts11.SyntaxKind.ClassDeclaration);
     this.validateUniqueClassNames(allClassDeclarations);
     const allClasses = [];
     for (const classDecl of allClassDeclarations) {
@@ -65012,25 +65240,25 @@ function mapValues(obj, fn) {
 async function introspection(files2, moduleName, generatedClientFiles) {
   return await scan(files2, moduleName, false, generatedClientFiles);
 }
-var allowedExtensions = [".ts", ".mts"];
+var allowedExtensions2 = [".ts", ".mts"];
 function getTsSourceCodeFiles(dir) {
-  return fs4.readdirSync(dir).map((file) => {
-    const filepath = path9.join(dir, file);
-    const stat2 = fs4.statSync(filepath);
+  return fs6.readdirSync(dir).map((file) => {
+    const filepath = path11.join(dir, file);
+    const stat2 = fs6.statSync(filepath);
     if (stat2.isDirectory()) {
       return getTsSourceCodeFiles(filepath);
     }
-    const ext = path9.extname(filepath);
-    if (allowedExtensions.find((allowedExt) => allowedExt === ext)) {
-      return [path9.join(dir, file)];
+    const ext = path11.extname(filepath);
+    if (allowedExtensions2.find((allowedExt) => allowedExt === ext)) {
+      return [path11.join(dir, file)];
     }
     return [];
   }).reduce((p, c3) => [...c3, ...p], []);
 }
 function generatedClientFiles(clientFile) {
-  const dir = path9.dirname(clientFile);
+  const dir = path11.dirname(clientFile);
   try {
-    const files2 = fs4.readdirSync(dir).filter((f3) => f3.endsWith(".gen.ts")).map((f3) => path9.join(dir, f3));
+    const files2 = fs6.readdirSync(dir).filter((f3) => f3.endsWith(".gen.ts")).map((f3) => path11.join(dir, f3));
     return files2.length > 0 ? files2 : [clientFile];
   } catch {
     return [clientFile];
@@ -65045,6 +65273,11 @@ async function main() {
   const moduleName = args[0];
   const userSourceCodeDir = args[1];
   const typescriptClientFile = args[2];
+  const moduleRoot = process.env.DERIVE_RESOURCES_ROOT;
+  if (moduleRoot && (await deriveResources(moduleRoot, ".", userSourceCodeDir, true)).length > 0) {
+    await fs6.promises.writeFile(process.env.EMIT_TYPEDEF_JSON_FILE, "");
+    return;
+  }
   const userSourceCodeFiles = getTsSourceCodeFiles(userSourceCodeDir);
   const clientGenFiles = generatedClientFiles(typescriptClientFile);
   const result = await introspection([...userSourceCodeFiles, ...clientGenFiles], moduleName, clientGenFiles);
@@ -65055,13 +65288,13 @@ async function main() {
   const typedefJsonPath = process.env.EMIT_TYPEDEF_JSON_FILE;
   if (typedefJsonPath) {
     const json = serializeModule(result);
-    await fs4.promises.writeFile(typedefJsonPath, JSON.stringify(json));
+    await fs6.promises.writeFile(typedefJsonPath, JSON.stringify(json));
   }
   const introspectionJsonPath = process.env.EMIT_INTROSPECTION_JSON_FILE;
   if (introspectionJsonPath) {
     const legacySharedIDTypes = process.env.LEGACY_SHARED_ID_TYPES !== undefined;
     const json = serializeIntrospection(result, { legacySharedIDTypes });
-    await fs4.promises.writeFile(introspectionJsonPath, JSON.stringify(json));
+    await fs6.promises.writeFile(introspectionJsonPath, JSON.stringify(json));
   }
   if ((typedefJsonPath || introspectionJsonPath) && !process.env.TYPEDEF_OUTPUT_FILE) {
     return;
@@ -65069,7 +65302,7 @@ async function main() {
   await connection(async () => {
     const outputFilePath = process.env.TYPEDEF_OUTPUT_FILE ?? "/module-id.json";
     const moduleID = await new Register(result).run();
-    await fs4.promises.writeFile(outputFilePath, JSON.stringify(moduleID));
+    await fs6.promises.writeFile(outputFilePath, JSON.stringify(moduleID));
   });
 }
 main();

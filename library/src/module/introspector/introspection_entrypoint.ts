@@ -2,6 +2,7 @@ import * as fs from "fs"
 import * as path from "path"
 
 import { connection } from "../../connect/connection.js"
+import { deriveResources } from "./imports.js"
 import { scan } from "./index.js"
 import { serializeIntrospection } from "./introspection_json.js"
 import { Register } from "./register.js"
@@ -67,6 +68,16 @@ async function main() {
   const moduleName = args[0]
   const userSourceCodeDir = args[1]
   const typescriptClientFile = args[2]
+
+  // One process for both scans saves a compiler load; an import leaving the module needs the workspace scan instead.
+  const moduleRoot = process.env.DERIVE_RESOURCES_ROOT
+  if (
+    moduleRoot &&
+    (await deriveResources(moduleRoot, ".", userSourceCodeDir, true)).length > 0
+  ) {
+    await fs.promises.writeFile(process.env.EMIT_TYPEDEF_JSON_FILE as string, "")
+    return
+  }
 
   const userSourceCodeFiles = getTsSourceCodeFiles(userSourceCodeDir)
 
