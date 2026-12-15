@@ -118,11 +118,9 @@ func (c *CommonFunctions) IsIDableObject(t *introspection.TypeRef) (bool, error)
 // unless it's an ID that will be converted which needs to be formatted
 // as an input (for chaining).
 func (c *CommonFunctions) FormatReturnType(f introspection.Field, scopes ...string) (string, error) {
-	if c.ConvertID(f) {
-		// When converting an ID return to an object (e.g. sync),
-		// use the parent object's name as the return type.
+	if handle := IDHandleType(f); handle != "" {
 		scope := strings.Join(scopes, "")
-		return c.formatTypeFuncs.WithScope(scope).FormatKindObject("", f.ParentObject.Name, false), nil
+		return c.formatTypeFuncs.WithScope(scope).FormatKindObject("", handle, false), nil
 	}
 	return c.formatType(f.TypeRef, strings.Join(scopes, ""), false)
 }
@@ -183,29 +181,39 @@ func (c *CommonFunctions) GetArrayField(f *introspection.Field) ([]*introspectio
 	return fields, nil
 }
 
-// ConvertID returns true if the field returns an ID that should be
-// converted into an object.
+// ConvertID reports whether the SDK should load the returned ID.
 func (c *CommonFunctions) ConvertID(f introspection.Field) bool {
-	if f.Name == "id" {
-		return false
+	return IDHandleType(f) != ""
+}
+
+// IDHandleType names the object or interface to load for an ID result.
+// An empty name keeps the raw ID.
+func IDHandleType(f introspection.Field) string {
+	if f.Name == "id" || f.TypeRef == nil {
+		return ""
 	}
 	ref := f.TypeRef
 	if ref.Kind == introspection.TypeKindNonNull {
 		ref = ref.OfType
 	}
 	if ref.Kind != introspection.TypeKindScalar {
-		return false
+		return ""
 	}
-	// Check for @expectedType directive on the field.
-	// This replaces the old FooID suffix check.
-	expectedType := f.Directives.ExpectedType()
-	if expectedType != "" {
-		// Only convert if the expected type matches the parent object.
-		// This is for sync-like methods that return the object's own ID.
-		return expectedType == f.ParentObject.Name
+	if expectedType := f.Directives.ExpectedType(); expectedType != "" {
+		// Preserve the existing behavior of fields such as Container.sync.
+		if f.ParentObject != nil && expectedType == f.ParentObject.Name {
+			return expectedType
+		}
+		if ref.Name == "ID" && !f.TypeRef.IsOptional() {
+			return expectedType
+		}
+		return ""
 	}
 	// Legacy fallback: check FooID suffix pattern.
-	return ref.Name == f.ParentObject.Name+"ID"
+	if f.ParentObject != nil && ref.Name == f.ParentObject.Name+"ID" {
+		return f.ParentObject.Name
+	}
+	return ""
 }
 
 // FormatInputType formats a GraphQL type into the SDK language input

@@ -658,3 +658,30 @@ var containerExecArgsJSON = `
         "possibleTypes": null
       }
 `
+
+func TestObjectIDHandlesLoadTheirExpectedType(t *testing.T) {
+	schema := objectsInit(t, `[
+		{"kind":"SCALAR","name":"ID"},
+		{"kind":"INTERFACE","name":"Syncer"},
+		{"kind":"OBJECT","name":"Agent"},
+		{"kind":"OBJECT","name":"LLM","fields":[
+			{"name":"sync","type":{"kind":"NON_NULL","ofType":{"kind":"SCALAR","name":"ID"}},
+			 "directives":[{"name":"expectedType","args":[{"name":"name","value":"\"LLM\""}]}]},
+			{"name":"spawn","type":{"kind":"NON_NULL","ofType":{"kind":"SCALAR","name":"ID"}},
+			 "directives":[{"name":"expectedType","args":[{"name":"name","value":"\"Agent\""}]}]},
+			{"name":"syncer","type":{"kind":"NON_NULL","ofType":{"kind":"SCALAR","name":"ID"}},
+			 "directives":[{"name":"expectedType","args":[{"name":"name","value":"\"Syncer\""}]}]}
+		]}
+	]`)
+	tmpl := templates.New("v1.0.0", &schema, "", generator.Config{}, identifiers(t))
+	var b bytes.Buffer
+	require.NoError(t, tmpl.ExecuteTemplate(&b, "object", schema.Types.Get("LLM")))
+	got := b.String()
+
+	require.Contains(t, got, "sync = async (): Promise<LLM> => {")
+	require.Contains(t, got, `return new LLM(ctx.copy().selectNode(response, "LLM"))`)
+	require.Contains(t, got, "spawn = async (): Promise<Agent> => {")
+	require.Contains(t, got, `return new Agent(ctx.copy().selectNode(response, "Agent"))`)
+	require.Contains(t, got, "syncer = async (): Promise<Syncer> => {")
+	require.Contains(t, got, `return new _SyncerClient(ctx.copy().selectNode(response, "Syncer"))`)
+}
