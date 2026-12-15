@@ -2,6 +2,7 @@
 import assert from "assert"
 import * as fs from "fs"
 import { describe, it } from "mocha"
+import { tmpdir } from "os"
 import path from "path"
 import { fileURLToPath } from "url"
 
@@ -200,6 +201,37 @@ ${jsonResult}
       )
     } catch (e) {
       assert.fail(e as Error)
+    }
+  })
+
+  it("resolves optional core arguments with split clients", async function () {
+    // Scan outside the workspace so its installed @dagger.io/core cannot
+    // hide a missing alias in the generation container.
+    const directory = fs.mkdtempSync(path.join(tmpdir(), "dagger-split-"))
+    try {
+      const client = path.join(directory, "client.gen.ts")
+      const source = path.join(directory, "index.ts")
+      fs.copyFileSync(`${rootDirectory}/sdkAlias/sdk/client.gen.ts`, client)
+      fs.writeFileSync(
+        source,
+        `import { Directory } from "@dagger.io/core"
+         import { object, func } from "@dagger.io/module"
+
+         @object()
+         export class Probe {
+           @func()
+           async entries(dir?: Directory): Promise<string[]> {
+             return dir ? dir.entries() : []
+           }
+         }`,
+      )
+
+      const result = await scan([source, client], "probe", false, [client])
+      const dir = result.objects.Probe.methods.entries.arguments.dir
+      assert.deepStrictEqual(dir.type, { kind: "OBJECT_KIND", name: "Directory" })
+      assert.strictEqual(dir.isOptional, true)
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
     }
   })
 
