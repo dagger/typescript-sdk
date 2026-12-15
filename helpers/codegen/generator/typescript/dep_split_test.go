@@ -505,8 +505,8 @@ func TestGenerate_Module_EmitsLoader(t *testing.T) {
 }
 
 // TestGenerate_RejectsReservedModuleNames asserts a module whose kebab-cased
-// name would claim a generated core or loader file fails generation instead of
-// silently overwriting it.
+// name would claim a generated core or loader file, or an SDK package, fails
+// generation instead of silently overwriting it.
 func TestGenerate_RejectsReservedModuleNames(t *testing.T) {
 	buildSchema := func(module string) *introspection.Schema {
 		schema := &introspection.Schema{
@@ -546,6 +546,27 @@ func TestGenerate_RejectsReservedModuleNames(t *testing.T) {
 	}, ClientGenFile, buildSchema("client"), "v0.21.0")
 	require.Error(t, err, `module named "client" must be rejected in a flat client scope`)
 	require.ErrorContains(t, err, "client")
+
+	// A packaged client is published as @dagger.io/<module>, beside the SDK's
+	// own packages, in a module scope and in a standalone client scope alike.
+	for _, layout := range []*generator.ModuleGeneratorConfig{
+		{ModuleName: "app", EmitLoader: true, PackagedClients: true},
+		{FlatClients: true, PackagedClients: true},
+	} {
+		for _, name := range []string{"dagger", "core", "session", "connect", "module", "telemetry"} {
+			_, err = generate(context.Background(), generator.Config{Engine: styling(), ModuleConfig: layout},
+				ClientGenFile, buildSchema(name), "v0.21.0")
+			require.ErrorContains(t, err, `"@dagger.io/`+name+`"`)
+		}
+	}
+
+	// The embedded [runtime] layout aliases flat files, not packages, and only
+	// the library itself is @dagger.io/dagger there.
+	_, err = generate(context.Background(), generator.Config{
+		Engine:       styling(),
+		ModuleConfig: &generator.ModuleGeneratorConfig{ModuleName: "app", EmitLoader: true, FlatClients: true},
+	}, ClientGenFile, buildSchema("core"), "v0.21.0")
+	require.NoError(t, err, `"core" names no package in the embedded layout`)
 }
 
 // TestGenerate_Client_SplitsBoundModule checks the standalone-client layout
