@@ -6024,7 +6024,7 @@ declare class Agent extends BaseClient {
      * @param opts.content Ordered TEXT, IMAGE, AUDIO, or DOCUMENT user content blocks. File inputs are resolved and all content is validated before enqueueing. Pass an empty message for media-only sends.
      * @experimental
      */
-    send: (message: string, opts?: AgentSendOpts) => Promise<ID>;
+    send: (message: string, opts?: AgentSendOpts) => Promise<AgentMessage>;
     /**
      * The conversation as of the last committed step: immutable, branchable, persistable.
      *
@@ -9690,7 +9690,7 @@ declare class LLM extends BaseClient {
      * @param opts.error The loop error to create the agent with, for state FAILED. Refused with any other state.
      * @experimental
      */
-    spawn: (opts?: LLMSpawnOpts) => Promise<ID>;
+    spawn: (opts?: LLMSpawnOpts) => Promise<Agent>;
     /**
      * Advance the conversation by a single step: send the queued prompt or tool results to the model, evaluate any tool calls it makes, and queue their results. Use loop to step until the model ends its turn.
      * @param opts.maxTokens Cap the model's output tokens for this step. Defaults to the model's maximum.

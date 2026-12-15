@@ -55609,12 +55609,9 @@ class Agent extends BaseClient {
     return new LLM(ctx);
   };
   send = async (message, opts) => {
-    if (this._send) {
-      return this._send;
-    }
     const ctx = this._ctx.select("send", { message, ...opts });
     const response = await ctx.execute();
-    return response;
+    return new AgentMessage(ctx.copy().selectNode(response, "AgentMessage"));
   };
   snapshot = () => {
     const ctx = this._ctx.select("snapshot");
@@ -59486,15 +59483,12 @@ class LLM extends BaseClient {
     return response.map((r2) => new LLMSkill(ctx.copy().selectNode(r2.id, "LLMSkill")));
   };
   spawn = async (opts) => {
-    if (this._spawn) {
-      return this._spawn;
-    }
     const metadata = {
       state: { is_enum: true, value_to_name: AgentStateValueToName }
     };
     const ctx = this._ctx.select("spawn", { ...opts, __metadata: metadata });
     const response = await ctx.execute();
-    return response;
+    return new Agent(ctx.copy().selectNode(response, "Agent"));
   };
   step = (opts) => {
     const ctx = this._ctx.select("step", { ...opts });

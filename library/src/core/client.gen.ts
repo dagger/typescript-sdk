@@ -5211,11 +5211,7 @@ export class Agent extends BaseClient {
    * @experimental
    */
   send = async (message: string, 
-    opts?: AgentSendOpts): Promise<ID> => {
-    if (this._send) {
-      return this._send
-    }
-
+    opts?: AgentSendOpts): Promise<AgentMessage> => {
     const ctx = this._ctx.select(
       "send",
       { message, ...opts},
@@ -5224,7 +5220,7 @@ export class Agent extends BaseClient {
     const response: Awaited<ID> = await ctx.execute()
 
     
-    return response
+    return new AgentMessage(ctx.copy().selectNode(response, "AgentMessage"))
   }
 
   /**
@@ -15702,11 +15698,7 @@ export class LLM extends BaseClient {
    * @experimental
    */
   spawn = async (
-    opts?: LLMSpawnOpts): Promise<ID> => {
-    if (this._spawn) {
-      return this._spawn
-    }
-
+    opts?: LLMSpawnOpts): Promise<Agent> => {
 	const metadata = {
 	    state: { is_enum: true, value_to_name: AgentStateValueToName },
 	}
@@ -15719,7 +15711,7 @@ export class LLM extends BaseClient {
     const response: Awaited<ID> = await ctx.execute()
 
     
-    return response
+    return new Agent(ctx.copy().selectNode(response, "Agent"))
   }
 
   /**
