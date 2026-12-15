@@ -42,6 +42,33 @@ type Entrypoint implements ModuleEntrypoint {
   }
 
   """
+  The engine's way into this module: every constructor and function call.
+{{- if dangConstructsEmpty }}
+
+  The constructor is answered here, without a container: the engine only ever
+  constructs the main object, and its class gives `new` nothing to run or set,
+  so the dispatcher could only return `{}`.
+{{- end }}
+  """
+  pub call(
+    receiverType: String!,
+    receiverValue: JSON,
+    fnName: String!,
+    fnArgs: JSON!,
+    callDigest: String,
+  ): JSON! {
+{{- if dangConstructsEmpty }}
+    if (fnName == "") {
+      ("{}" :: JSON!)
+    } else {
+      dispatch(receiverType, receiverValue, fnName, fnArgs, callDigest)
+    }
+{{- else }}
+    dispatch(receiverType, receiverValue, fnName, fnArgs, callDigest)
+{{- end }}
+  }
+
+  """
   Run one constructor or function and return its JSON result.
 
   The request goes in on stdin, and the result comes back in a file the
@@ -71,7 +98,7 @@ type Entrypoint implements ModuleEntrypoint {
   an engine carrying dagger/dagger#14902 takes the entrypoint's view from its
   Dagger version, and the module process uses that view by default.
   """
-  pub call(
+  let dispatch(
     receiverType: String!,
     receiverValue: JSON,
     fnName: String!,

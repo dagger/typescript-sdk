@@ -63683,6 +63683,7 @@ class DaggerObject extends Locatable {
   properties = {};
   isExported = false;
   isDefaultExport = false;
+  constructsEmpty = false;
   symbol;
   kind() {
     return "class";
@@ -63725,6 +63726,7 @@ class DaggerObject extends Locatable {
         continue;
       }
     }
+    this.constructsEmpty = this._constructor === undefined && Object.keys(this.properties).length === 0 && !this.node.heritageClauses?.some((c3) => c3.token === ts8.SyntaxKind.ExtendsKeyword) && ts8.getDecorators(this.node)?.length === 1;
     if (this.isCollection) {
       this.validateCollection();
     }
@@ -64896,6 +64898,7 @@ function serializeModule(module2) {
 function serializeObject(obj) {
   const isExported = obj.isExported;
   const isDefaultExport = obj.isDefaultExport;
+  const constructsEmpty = obj.constructsEmpty;
   const ctor = obj._constructor;
   return {
     name: obj.name,
@@ -64903,6 +64906,7 @@ function serializeObject(obj) {
     isCollection: obj.isCollection === true,
     isExported: isExported !== false,
     isDefaultExport: isDefaultExport === true,
+    constructsEmpty: constructsEmpty === true,
     description: obj.description,
     deprecated: obj.deprecated,
     location: obj.getLocation(),

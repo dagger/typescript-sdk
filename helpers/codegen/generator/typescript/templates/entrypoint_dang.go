@@ -173,7 +173,20 @@ func DangEntrypointTemplateFuncs(module *TypedefModule, opts DangEntrypointOptio
 		"dangRequireGeneratedBody": c.dangRequireGeneratedBody,
 		"dangSourcesMember":        c.dangSourcesMember,
 		"dangClientVersion":        c.dangClientVersion,
+		"dangConstructsEmpty":      c.dangConstructsEmpty,
 	}
+}
+
+// dangConstructsEmpty reports whether the main object's constructor, the only
+// one the engine calls, is known to return `{}`, so that call() can answer it
+// without starting a container.
+func (c *dangFuncCtx) dangConstructsEmpty() bool {
+	for _, obj := range c.module.Objects {
+		if c.isMainObject(obj) {
+			return obj.ConstructsEmpty
+		}
+	}
+	return false
 }
 
 // dangClientVersion renders the release the module process is told its
