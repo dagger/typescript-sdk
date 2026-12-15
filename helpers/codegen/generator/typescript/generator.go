@@ -38,6 +38,19 @@ const (
 	ModuleClientsDir = "clients"
 )
 
+// sdkPackages are the TypeScript SDK's own npm packages, @dagger.io/<name>. A
+// packaged client is published as @dagger.io/<module> in the same scope, so a
+// module with one of these names would replace an SDK package in the scope's
+// package.json.
+var sdkPackages = map[string]bool{
+	"dagger":    true,
+	"core":      true,
+	"session":   true,
+	"connect":   true,
+	"module":    true,
+	"telemetry": true,
+}
+
 type TypeScriptGenerator struct {
 	Config generator.Config
 }
@@ -113,7 +126,11 @@ func generate(ctx context.Context, config generator.Config, target string, schem
 		reserved["dagger"] = true
 	}
 	for _, depName := range splitModules {
-		if name := strcase.ToKebab(depName); reserved[name] {
+		name := strcase.ToKebab(depName)
+		if packaged && sdkPackages[name] {
+			return nil, fmt.Errorf("module %q name conflict with \"@dagger.io/%s\", rename the module to generate a client for it", depName, name)
+		}
+		if reserved[name] {
 			return nil, fmt.Errorf("module name %q collides with the generated %s.gen.ts file", depName, name)
 		}
 	}

@@ -133,7 +133,7 @@ func (e *Engine) format(variables map[string]any, data any) error {
 // version the tests ask at.
 var Styles = map[string]string{
 	// Module file names, which the client import aliases are made from.
-	"app": "App", "client": "Client", "dep": "Dep", "docs": "Docs", "gendep": "Gendep",
+	"app": "App", "client": "Client", "core": "Core", "dep": "Dep", "docs": "Docs", "gendep": "Gendep",
 	"hello": "Hello", "my-dep": "MyDep", "payments": "Payments", "plain": "Plain",
 	// Enum members.
 	"TCP": "TCP", "UDP": "UDP", "VALUE": "Value",
