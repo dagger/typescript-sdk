@@ -62462,6 +62462,7 @@ function sdkPathAliases(generatedClientFiles) {
   }
   const sdkDir = path8.dirname(firstClientFile);
   const aliases = {
+    "@dagger.io/core": [path8.join(sdkDir, CLIENT_GEN_FILE)],
     "@dagger.io/dagger": [path8.join(sdkDir, "index.ts")],
     "@dagger.io/dagger/telemetry": [path8.join(sdkDir, "telemetry.ts")]
   };

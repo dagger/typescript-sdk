@@ -24,8 +24,8 @@ export const GENERATED_CLIENT_SUFFIX = ".gen.ts"
  *
  * The scan runs over a bare tree — the module's source beside its generated
  * SDK, with no node_modules and no tsconfig — so nothing on its own tells the
- * compiler what `@dagger.io/dagger` is. An unresolved import does not fail the
- * scan: every type imported from it becomes the error type, which has the flags
+ * compiler where to find `@dagger.io/core` or `@dagger.io/dagger`. An unresolved
+ * import gives each imported type the TypeScript error type, which has the flags
  * of `any` but still *prints* as the name that was written. A bare `Directory`
  * therefore limps through on its name alone, while anything that makes the
  * checker build a new type from it — `Secret | undefined`, an optional
@@ -47,6 +47,7 @@ function sdkPathAliases(
   // library's own index.ts and telemetry.ts.
   const sdkDir = path.dirname(firstClientFile)
   const aliases: ts.MapLike<string[]> = {
+    "@dagger.io/core": [path.join(sdkDir, CLIENT_GEN_FILE)],
     "@dagger.io/dagger": [path.join(sdkDir, "index.ts")],
     "@dagger.io/dagger/telemetry": [path.join(sdkDir, "telemetry.ts")],
   }
@@ -54,8 +55,7 @@ function sdkPathAliases(
   for (const file of generatedClientFiles) {
     const name = path.basename(file, GENERATED_CLIENT_SUFFIX)
 
-    // `client.gen.ts` is reached through the library barrel and `loader.gen.ts`
-    // is runtime plumbing: neither is a module client, so neither is aliased.
+    // The core bindings are mapped above. The loader is internal to the runtime.
     // Mirrors `bindingAliasModules` in typescript-sdk.dang.
     if (name === "client" || name === "loader") {
       continue
