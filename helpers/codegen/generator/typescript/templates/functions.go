@@ -138,6 +138,7 @@ func (funcs typescriptTemplateFuncs) FuncMap() template.FuncMap {
 		"ToSingleType":              funcs.toSingleType,
 		"GetEnumValues":             funcs.getEnumValues,
 		"IsInterface":               funcs.isInterface,
+		"IsInterfaceHandle":         funcs.isInterfaceHandle,
 		"CheckVersionCompatibility": commonFunc.CheckVersionCompatibility,
 		"ModuleRelPath":             funcs.moduleRelPath,
 		"FormatProtected":           funcs.formatProtected,
@@ -191,6 +192,20 @@ func (funcs typescriptTemplateFuncs) supportsNullableObjects() bool {
 // isInterface checks if the type is a GraphQL interface.
 func (funcs typescriptTemplateFuncs) isInterface(t *introspection.Type) bool {
 	return t.Kind == introspection.TypeKindInterface
+}
+
+// An interface result needs its concrete client class. A template can
+// render a method of its own interface without a full schema.
+func (funcs typescriptTemplateFuncs) isInterfaceHandle(field introspection.Field) bool {
+	name := generator.IDHandleType(field)
+	if field.ParentObject != nil && name == field.ParentObject.Name {
+		return funcs.isInterface(field.ParentObject)
+	}
+	if funcs.fullSchema == nil {
+		return false
+	}
+	t := funcs.fullSchema.Types.Get(name)
+	return t != nil && funcs.isInterface(t)
 }
 
 // formatInputType returns a function that formats input values.
@@ -811,6 +826,9 @@ func (funcs typescriptTemplateFuncs) collectReferencedNames(depTypes []*introspe
 	for _, t := range depTypes {
 		for _, f := range t.Fields {
 			visit(f.TypeRef)
+			if name := generator.IDHandleType(*f); name != "" {
+				referenced[name] = struct{}{}
+			}
 			for _, a := range f.Args {
 				visitInput(a.Directives, a.TypeRef)
 			}
@@ -1025,6 +1043,15 @@ func (funcs typescriptTemplateFuncs) clientImports(fileTypes []*introspection.Ty
 	}
 	for _, t := range fileTypes {
 		for _, f := range t.Fields {
+			// The interface is a type import. The class that loads its ID
+			// must also be available at runtime.
+			if name := generator.IDHandleType(*f); name != "" {
+				if target := funcs.fullSchema.Types.Get(name); target != nil && funcs.isInterface(target) {
+					if spec := ownerSpec(target); spec != "" {
+						groupFor(spec).values["_"+funcs.exportedTypeName(target)+"Client"] = struct{}{}
+					}
+				}
+			}
 			if err := addEnumConverters(f.TypeRef, "NameToValue"); err != nil {
 				return nil, err
 			}

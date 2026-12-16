@@ -780,3 +780,31 @@ func newSourceMapDirective(moduleName string) *introspection.Directive {
 		},
 	}
 }
+
+func TestClientImportsTypedIDResults(t *testing.T) {
+	id := &introspection.TypeRef{
+		Kind:   introspection.TypeKindNonNull,
+		OfType: &introspection.TypeRef{Kind: introspection.TypeKindScalar, Name: "ID"},
+	}
+	hello := newType("Hello", introspection.TypeKindObject, introspection.Directives{newSourceMapDirective("hello")})
+	hello.Fields = []*introspection.Field{
+		{Name: "spawn", TypeRef: id, Directives: introspection.Directives{expectedTypeDirective("Agent")}},
+		{Name: "syncer", TypeRef: id, Directives: introspection.Directives{expectedTypeDirective("Syncer")}},
+	}
+	agent := newType("Agent", introspection.TypeKindObject, nil)
+	agent.Fields = []*introspection.Field{{Name: "id", TypeRef: id}}
+	syncer := newType("Syncer", introspection.TypeKindInterface, nil)
+	syncer.Fields = []*introspection.Field{{Name: "id", TypeRef: id}}
+	full := &introspection.Schema{Types: introspection.Types{hello, agent, syncer}}
+	generator.SetSchemaParents(full)
+	dep := full.Include("hello")
+	generator.SetSchemaParents(dep)
+	tmpl := templates.New("v1.0.0", full, "", generator.Config{ModuleConfig: &generator.ModuleGeneratorConfig{ModuleName: "host"}}, identifiers(t))
+	out := renderModuleClientTemplate(t, tmpl, dep, "hello")
+
+	require.Regexp(t, `import \{[^}]*\bAgent\b[^}]*\} from "@dagger\.io/dagger"`, out)
+	require.Regexp(t, `import \{[^}]*\b_SyncerClient\b[^}]*\} from "@dagger\.io/dagger"`, out)
+	require.Regexp(t, `import type \{[^}]*\bSyncer\b[^}]*\}`, out)
+	require.Contains(t, out, `new Agent(ctx.copy().selectNode(response, "Agent"))`)
+	require.Contains(t, out, `new _SyncerClient(ctx.copy().selectNode(response, "Syncer"))`)
+}
