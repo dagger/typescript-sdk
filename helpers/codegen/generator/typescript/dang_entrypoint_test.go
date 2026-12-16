@@ -588,6 +588,39 @@ func TestGenerateDangEntrypointDeclaresClientVersion(t *testing.T) {
 		`      .sync`,
 	}, "\n"))
 	require.Contains(t, got, "    let result = installed\n      .withExec(")
+	require.NotContains(t, got, "coreVersion")
+}
+
+// TestGenerateDangEntrypointDeclaresInstalledCoreVersion pins the published
+// packages' case: the manifest names a range for @dagger.io/core, so the module
+// process declares the release the install resolved, not the bundle's.
+func TestGenerateDangEntrypointDeclaresInstalledCoreVersion(t *testing.T) {
+	for _, runtime := range []string{"node", "bun", "deno"} {
+		t.Run(runtime, func(t *testing.T) {
+			gen := &TypeScriptGenerator{Config: generator.Config{
+				DangEntrypointConfig: &generator.DangEntrypointGeneratorConfig{
+					TypedefJSONPath: "testdata/typedef_smoke.json",
+					Naming:          smokeNaming(),
+					ClientVersion:   "v1.0.0-beta.26",
+					Runtime:         runtime,
+					ModulePath:      ".",
+					RemoteCoreLib:   true,
+				},
+			}}
+
+			state, err := gen.GenerateDangEntrypoint(context.Background())
+			require.NoError(t, err)
+			got := readOverlay(t, state, DefaultDangEntrypointFile)
+
+			require.Contains(t, got, `      .withEnvVariable("DAGGER_CLIENT_VERSION", coreVersion)`)
+			require.Contains(t, got, strings.Join([]string{
+				`  let coreVersion: String! {`,
+				`    "v" + (JSON.decode(dependencies.file("@dagger.io/core/package.json").contents) :: {{version: String!}}).version!`,
+				`  }`,
+			}, "\n"))
+			require.NotContains(t, got, `"v1.0.0-beta.26"`)
+		})
+	}
 }
 
 func TestGenerateDangEntrypoint_RequiresClientVersion(t *testing.T) {

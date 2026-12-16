@@ -154,6 +154,21 @@ that release. So the core follows the SDK release, not the engine: updating the
 engine and running `dagger generate` writes nothing, and updating the SDK is
 what changes the generated core.
 
+A module that resolves the library from npm, the default, has no core copy of
+its own. It installs `@dagger.io/core`, and its process declares the release it
+installed, so that release decides the API the module gets. `module init` pins
+core at the release of the engine running it, as
+`>=1.0.0-beta.32 <1.0.0-beta.33` on a beta.32 engine (`~1.0.0-beta.32` under
+Deno). After an engine update, `dagger generate` moves a pin in that form up to
+the new release.
+
+Both only use a release that has a core on registry.npmjs.org. dagger/dagger
+publishes one per release only as of `v1.0.0-beta.31`, and a dev engine reports
+the release it will become. Where there is none, or npm cannot be reached, init
+pins the SDK's own release and generate leaves the pin alone. Generate never
+moves a pin down, and it leaves any other form alone too, so a module that wants
+to hold its core writes the pin in its own form, such as `1.0.0-beta.31`.
+
 The clients for other modules, the `<module>.gen.ts` files, still come from
 loading those modules on the running engine, which is the only way to get their
 types. They can change when the engine does, and a dependency that uses a core
@@ -169,7 +184,8 @@ SDK release built for it.
 
 Generating an entrypoint module writes `entrypoint/dang.toml`, with Dang language
 `2.1` and `[imports.Dagger] dagger` set to the release the SDK targets. The
-generated program also declares that release in `DAGGER_CLIENT_VERSION`. Language
+generated program also declares that release in `DAGGER_CLIENT_VERSION`, or the
+release of the installed core when the library comes from npm. Language
 `2.1` is the language the entrypoint is written in; parsing a versioned import
 separately needs the Dang implementation at v2.2.0 or later, so older standalone
 Dang tooling may reject the file.

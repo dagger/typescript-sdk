@@ -34,10 +34,10 @@
     },
     "src/connect": {
       "name": "@dagger.io/connect",
-      "version": "1.0.0-beta.4",
+      "version": "1.0.0-beta.5",
       "dependencies": {
-        "@dagger.io/session": "1.0.0-beta.4",
-        "@dagger.io/telemetry": "1.0.0-beta.4",
+        "@dagger.io/session": "1.0.0-beta.5",
+        "@dagger.io/telemetry": "1.0.0-beta.5",
       },
     },
     "src/core": {
@@ -49,15 +49,15 @@
     },
     "src/module": {
       "name": "@dagger.io/module",
-      "version": "1.0.0-beta.4",
+      "version": "1.0.0-beta.5",
       "dependencies": {
-        "@dagger.io/session": "1.0.0-beta.4",
+        "@dagger.io/session": "1.0.0-beta.5",
         "reflect-metadata": "^0.2.2",
       },
     },
     "src/session": {
       "name": "@dagger.io/session",
-      "version": "1.0.0-beta.4",
+      "version": "1.0.0-beta.5",
       "dependencies": {
         "@opentelemetry/api": "^1.9.1",
         "adm-zip": "^0.6.1",
@@ -72,7 +72,7 @@
     },
     "src/telemetry": {
       "name": "@dagger.io/telemetry",
-      "version": "1.0.0-beta.4",
+      "version": "1.0.0-beta.5",
       "dependencies": {
         "@opentelemetry/api": "^1.9.1",
         "@opentelemetry/core": "^2.9.0",
