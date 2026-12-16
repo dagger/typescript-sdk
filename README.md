@@ -159,10 +159,15 @@ its own. It installs `@dagger.io/core`, and its process declares the release it
 installed, so that release decides the API the module gets. `module init` pins
 core at the release of the engine running it, as
 `>=1.0.0-beta.32 <1.0.0-beta.33` on a beta.32 engine (`~1.0.0-beta.32` under
-Deno). On an engine older than `v1.0.0-beta.31`, the first release with a core
-on npm, it pins the SDK's own release instead. After init the pin belongs to the
-module: `dagger generate` keeps whatever its manifest names, on any engine, so
-moving to a newer core means editing the pin.
+Deno). After an engine update, `dagger generate` moves a pin in that form up to
+the new release.
+
+Both only use a release that has a core on registry.npmjs.org. dagger/dagger
+publishes one per release only as of `v1.0.0-beta.31`, and a dev engine reports
+the release it will become. Where there is none, or npm cannot be reached, init
+pins the SDK's own release and generate leaves the pin alone. Generate never
+moves a pin down, and it leaves any other form alone too, so a module that wants
+to hold its core writes the pin in its own form, such as `1.0.0-beta.31`.
 
 The clients for other modules, the `<module>.gen.ts` files, still come from
 loading those modules on the running engine, which is the only way to get their

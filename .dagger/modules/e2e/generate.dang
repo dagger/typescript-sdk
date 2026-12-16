@@ -2516,4 +2516,43 @@ type GenerateChecks {
 
     null
   }
+
+  """
+  `dagger generate` moves a core pin the SDK wrote up to the engine's release,
+  and never down.
+
+  The module process declares the core it installed, so the pin picks the API a
+  module gets, and a module pinned below its engine's release was refused calls
+  the engine has. Moving one down instead would churn the manifest of every
+  module generated on an older engine than its author's.
+  """
+  corePinCheck(ws: Workspace!): Void @check {
+    let engine = version.split("+").takeFirst(1).join("").trimPrefix("v")
+    # Only where npm has a core at that release, which a dev engine's has not.
+    let published = { http(url: "https://registry.npmjs.org/@dagger.io/core/" + engine).size > 0 } rescue false
+
+    let behind = generatedCorePin(ws, "core-pin-behind", ">=1.0.0-beta.25 <1.0.0-beta.26")
+    if (published) {
+      Asserts.stringContains(behind, "\"@dagger.io/core\": \">=" + engine + " <", "a pin below the engine's release should move up to it. Got: " + behind)
+    } else {
+      Asserts.stringContains(behind, "\">=1.0.0-beta.25 <1.0.0-beta.26\"", "and stay where npm has no core at that release. Got: " + behind)
+    }
+
+    # The release the engine's betas lead to sits above every one of them, which
+    # is the ordering a beta-only comparison gets wrong.
+    let release = engine.split("-").takeFirst(1).join("")
+    let parts = release.split(".")
+    let aheadPin = ">=" + release + " <" + parts.dropLast(1).join(".") + "." + toString((JSON.decode(parts.takeLast(1).join("")) :: Int!) + 1)
+    let ahead = generatedCorePin(ws, "core-pin-ahead", aheadPin)
+    Asserts.stringContains(ahead, "\"" + aheadPin + "\"", "a pin above the engine's release should stay. Got: " + ahead)
+
+    null
+  }
+
+  let generatedCorePin(ws: Workspace!, name: String!, pin: String!): String! {
+    let path = fixtures.out + "/" + name
+    let seeded = ws.withNewFile("/" + path + "/package.json", "{\n  \"dependencies\": {\n    \"@dagger.io/core\": \"" + pin + "\"\n  }\n}\n")
+    let changes = Gen.scope(seeded, path, name, template: "empty", legacyRuntime: false, noRemoteCoreLib: false)
+    seeded.withChanges(changes).directory("/" + path).file("package.json").contents
+  }
 }

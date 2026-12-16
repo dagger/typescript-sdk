@@ -178,14 +178,18 @@ type TypescriptSdk {
   }
 
   """
-  What a module pins @dagger.io/core at: what its manifest already names, and
-  otherwise — at `module init` — the caller's engine release (defaultCoreSpec).
+  What a module pins @dagger.io/core at. At `module init`, the release of the
+  engine generating it, or the bundle's where that release has no core on npm.
+  After that, what the manifest names, except that a pin in the form coreRange
+  writes moves up to the engine's release once that release is newer and has a
+  core on npm.
 
   The module process declares the core it installed (dangCoreVersionMember), so
-  the core is what picks the API a module gets, and a new module should get its
-  engine's. Kept once written, so the version is the module's to move and
-  generating on another engine does not move it. Read off the manifest's text,
-  where config-updater and every package manager write `"name": "value"`.
+  the core is what picks the API a module gets, and a module should get its
+  engine's. A pin never moves down, so generating on an older engine does not
+  churn the manifest, and a pin in any other form is the module's own. Read off
+  the manifest's text, where config-updater and every package manager write
+  `"name": "value"`.
   """
   let moduleCoreSpec(existing: Directory!, runtime: Runtime!): String! {
     let file = if (runtime == Runtime.DENO) { "deno.json" } else { "package.json" }
@@ -195,35 +199,25 @@ type TypescriptSdk {
     } else {
       ""
     }
-    if (declared != "") { declared } else { defaultCoreSpec(runtime) }
+    let pinned = if (runtime == Runtime.DENO) { declared.trimPrefix("~") } else { declared.trimPrefix(">=").split(" ").takeFirst(1).join("") }
+    let engine = releaseOf(version).trimPrefix("v")
+    if (declared == "") {
+      coreRange(if (isCoreRelease(engine) and corePublished(engine)) { engine } else { bundleEngineVersion.trimPrefix("v") }, runtime)
+    } else if (isCoreRelease(pinned) == false or declared != coreRange(pinned, runtime)) {
+      declared
+    } else if (isCoreRelease(engine) and releaseRank(engine) > releaseRank(pinned) and corePublished(engine)) {
+      coreRange(engine, runtime)
+    } else {
+      declared
+    }
   }
 
   """
-  The core a module without one gets: the release of the engine generating it,
-  bounded to that release and its republishes as facade-manifest.cjs bounds the
-  bundle's, or `~` under Deno (see moduleConfigDirectory).
-
-  The bundle's release instead where the engine's has no core on npm:
-  dagger/dagger publishes one per release only as of v1.0.0-beta.31 (see
-  noRemoteCoreLib), and anything but a release or a beta is not assumed to
-  have one.
-
-  A dev engine reports the release it will become, which has no core until it
-  ships: a module initialized on one fails its first install until whoever runs
-  that engine points its pin at a released core. Falling back instead would
-  take a registry lookup, since a release and a dev build both report
-  `<release>+<commit>`.
+  The range a module's core is pinned with: a release and its republishes,
+  bounded as facade-manifest.cjs bounds the bundle's, or `~` under Deno (see
+  moduleConfigDirectory).
   """
-  let defaultCoreSpec(runtime: Runtime!): String! {
-    let engine = releaseOf(version).trimPrefix("v")
-    let published = if (engine.containsMatch("^[0-9]+\\.[0-9]+\\.[0-9]+(-beta\\.[0-9]+(\\.[0-9]+)*)?$") == false) {
-      false
-    } else if (engine.hasPrefix("1.0.0-beta.")) {
-      (JSON.decode(engine.trimPrefix("1.0.0-beta.").split(".").takeFirst(1).join("")) :: Int!) >= 31
-    } else {
-      true
-    }
-    let release = if (published) { engine } else { bundleEngineVersion.trimPrefix("v") }
+  let coreRange(release: String!, runtime: Runtime!): String! {
     if (runtime == Runtime.DENO) {
       "~" + release
     } else {
@@ -231,6 +225,39 @@ type TypescriptSdk {
       let next = parts.dropLast(1).join(".") + "." + toString((JSON.decode(parts.takeLast(1).join("")) :: Int!) + 1)
       ">=" + release + " <" + next
     }
+  }
+
+  """
+  Whether `v` reads as a release @dagger.io/core is published at: `X.Y.Z`, a
+  beta of it, or a republish of a beta. The shapes releaseRank orders.
+  """
+  let isCoreRelease(v: String!): Boolean! {
+    v.containsMatch("^[0-9]+\\.[0-9]+\\.[0-9]+(-beta\\.[0-9]+(\\.[0-9]+)?)?$")
+  }
+
+  """
+  An integer that orders core releases as semver does: by `X.Y.Z`, then a beta
+  below the release it leads to, then by beta number and republish.
+  """
+  let releaseRank(release: String!): Int! {
+    let base = release.split("-").takeFirst(1).join("").split(".").reduce(0) { acc, n => acc * 1000 + (JSON.decode(n) :: Int!) }
+    let beta = release.split("-beta.").dropFirst(1).join("")
+    let pre = if (beta == "") {
+      99999999
+    } else {
+      (beta + ".0").split(".").takeFirst(2).reduce(0) { acc, n => acc * 10000 + (JSON.decode(n) :: Int!) }
+    }
+    base * 100000000 + pre
+  }
+
+  """
+  Whether npm has @dagger.io/core at `release`. dagger/dagger publishes one per
+  release only as of v1.0.0-beta.31, and a dev engine reports the release it
+  will become, which has none until it ships. A lookup that fails, offline
+  included, reads as no.
+  """
+  let corePublished(release: String!): Boolean! {
+    { http(url: "https://registry.npmjs.org/@dagger.io/core/" + release).size > 0 } rescue false
   }
 
   """
