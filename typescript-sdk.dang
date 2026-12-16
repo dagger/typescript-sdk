@@ -208,9 +208,11 @@ type TypescriptSdk {
   noRemoteCoreLib), and anything but a release or a beta is not assumed to
   have one.
 
-  shortcut: a dev engine reports the release it will become, which has no core
-  until it ships, so a module initialized on one fails its first install; ask
-  the registry here if that becomes common.
+  A dev engine reports the release it will become, which has no core until it
+  ships: a module initialized on one fails its first install until whoever runs
+  that engine points its pin at a released core. Falling back instead would
+  take a registry lookup, since a release and a dev build both report
+  `<release>+<commit>`.
   """
   let defaultCoreSpec(runtime: Runtime!): String! {
     let engine = releaseOf(version).trimPrefix("v")
