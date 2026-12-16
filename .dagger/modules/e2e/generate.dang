@@ -2481,17 +2481,17 @@ type GenerateChecks {
     let manifest = remote.layer.file(remotePath + "/clients/dagger/package.json").contents
     # A bounded range, not the bare version: core's version is the engine's, so a
     # republish without the engine moving is a patch under that release, and an
-    # exact pin cannot resolve it. The lower bound is still the release this
-    # bundle announces, and the upper bound keeps the next one out.
-    let engine = typescriptSdk().bundleEngineVersion.trimPrefix("v")
+    # exact pin cannot resolve it. The lower bound is the scope's core release,
+    # and the upper bound keeps the next one out.
+    let release = newCoreRelease
     Asserts.stringContains(
       manifest,
-      "\"@dagger.io/core\": \">=" + engine + " <",
-      "core should be pinned from the engine release this bundle announces. Got: " + manifest,
+      "\"@dagger.io/core\": \">=" + release + " <",
+      "core should be pinned from the engine's release, or this bundle's where npm has none. Got: " + manifest,
     )
     Asserts.stringNotContains(
       manifest,
-      "\"@dagger.io/core\": \"" + engine + "\"",
+      "\"@dagger.io/core\": \"" + release + "\"",
       "and not at it exactly, or a core patch cannot be resolved. Got: " + manifest,
     )
 
@@ -2519,17 +2519,16 @@ type GenerateChecks {
 
   """
   `dagger generate` moves a core pin the SDK wrote up to the engine's release,
-  and never down.
+  and never down, in a module and in a client-only scope alike.
 
-  The module process declares the core it installed, so the pin picks the API a
-  module gets, and a module pinned below its engine's release was refused calls
-  the engine has. Moving one down instead would churn the manifest of every
-  module generated on an older engine than its author's.
+  The installed core picks the API a module or a client gets, and one pinned
+  below its engine's release was refused calls the engine has. Moving one down
+  instead would churn the manifest of every scope generated on an older engine
+  than its author's.
   """
   corePinCheck(ws: Workspace!): Void @check {
-    let engine = version.split("+").takeFirst(1).join("").trimPrefix("v")
-    # Only where npm has a core at that release, which a dev engine's has not.
-    let published = { http(url: "https://registry.npmjs.org/@dagger.io/core/" + engine).size > 0 } rescue false
+    let engine = engineRelease
+    let published = engineCorePublished
 
     let behind = generatedCorePin(ws, "core-pin-behind", ">=1.0.0-beta.25 <1.0.0-beta.26")
     if (published) {
@@ -2546,7 +2545,50 @@ type GenerateChecks {
     let ahead = generatedCorePin(ws, "core-pin-ahead", aheadPin)
     Asserts.stringContains(ahead, "\"" + aheadPin + "\"", "a pin above the engine's release should stay. Got: " + ahead)
 
+    # A client-only scope has no manifest of its own to pin core in: its facade,
+    # clients/dagger, carries the pin, and each client package declares the same
+    # one so the scope installs one core.
+    let scope = fixtures.out + "/core-pin-client"
+    let seeded = ws.withNewFile(
+      "/" + scope + "/clients/dagger/package.json",
+      "{\n  \"dependencies\": {\n    \"@dagger.io/core\": \">=1.0.0-beta.25 <1.0.0-beta.26\"\n  }\n}\n",
+    )
+    let clientScope = Gen.scope(
+      seeded, scope, "",
+      isModule: false, clients: [seeded.moduleSource("/" + fixtures.clientModule)],
+      legacyRuntime: false, noRemoteCoreLib: false,
+    )
+    let clients = seeded.withChanges(clientScope).directory("/" + scope + "/clients")
+    let clientWant = if (published) { "\"@dagger.io/core\": \">=" + engine + " <" } else { "\">=1.0.0-beta.25 <1.0.0-beta.26\"" }
+    ["dagger", "client-app"].each { name =>
+      let manifest = clients.file(name + "/package.json").contents
+      Asserts.stringContains(manifest, clientWant, "a client scope's clients/" + name + " should pin core as a module does. Got: " + manifest)
+    }
+
     null
+  }
+
+  """
+  The engine's release, without the build part its version carries.
+  """
+  let engineRelease: String! {
+    version.split("+").takeFirst(1).join("").trimPrefix("v")
+  }
+
+  """
+  Whether npm has a core at the engine's release, which a dev engine's has not
+  until it ships.
+  """
+  let engineCorePublished: Boolean! {
+    { http(url: "https://registry.npmjs.org/@dagger.io/core/" + engineRelease).size > 0 } rescue false
+  }
+
+  """
+  The core release a scope with no pin gets: the engine's where npm has a core
+  at it, and the one this bundle announces otherwise.
+  """
+  let newCoreRelease: String! {
+    if (engineCorePublished) { engineRelease } else { typescriptSdk().bundleEngineVersion.trimPrefix("v") }
   }
 
   let generatedCorePin(ws: Workspace!, name: String!, pin: String!): String! {

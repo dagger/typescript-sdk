@@ -386,6 +386,12 @@ with `.js` import specifiers and plain `node main.ts` rejects those with
 No path aliases — plain package resolution, against the published layers by
 default, or against the vendored offline tree under `noRemoteCoreLib`.
 
+The installed `@dagger.io/core` decides the API a client gets, so the scope pins
+it the way a module does (see "The engine release a module targets"): the first
+generate takes the engine's release, and a later one moves the pin up after an
+engine update. The pin is in `clients/dagger/package.json`, and every client
+package declares the same one, so the scope installs a single core.
+
 A Deno project — one with a `deno.json` — is wired through its import map
 instead: `@dagger.io/dagger` and each `@dagger.io/<module>` land in `deno.json`'s
 `imports`, with the unstable flags the library needs under Deno, and no
