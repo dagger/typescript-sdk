@@ -215,7 +215,7 @@ type Entrypoint implements ModuleEntrypoint {
   hidden by it.
   """
   let dependencies: Directory! {
-    let src = currentModule.source
+    let src = directory.withDirectory(".", currentModule.source, include: ["package.json", "package-lock.json", ".npmrc", "clients/**"])
     let manifest = ["package.json", "package-lock.json", ".npmrc"].filter { name => src.exists(name) }
     let clients = src.glob("clients/**").filter { path => path.hasSuffix("/") == false }
     let installContext = (manifest + clients).reduce(directory) { acc, path =>

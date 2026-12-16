@@ -1087,6 +1087,11 @@ func (c *dangFuncCtx) dangDependenciesChain() string {
 // install layer follows the manifest and the clients, as it was always meant
 // to, and two modules with the same dependencies share one install.
 //
+// That path is the file's path in its snapshot, and currentModule.source roots
+// every file under the module's own subpath, so the files are copied to the
+// root first: read in place, two modules with identical manifests still got
+// two installs.
+//
 // Needs Dagger v1.0.0-beta.26 or later for sync's keyByContent, which the
 // dang.toml generated beside this program pins.
 func (c *dangFuncCtx) dangInstallContext(manifest []string) string {
@@ -1094,16 +1099,17 @@ func (c *dangFuncCtx) dangInstallContext(manifest []string) string {
 	for i, f := range manifest {
 		names[i] = dangString(f)
 	}
+	list := strings.Join(names, ", ")
 	// glob rather than naming clients/ as a directory: a directory read is one
 	// dependency on that whole tree, which is what the content keying is here to
 	// avoid. Directories come back with a trailing slash and have no file to read.
-	return fmt.Sprintf(`let src = currentModule.source
+	return fmt.Sprintf(`let src = directory.withDirectory(".", currentModule.source, include: [%s, "clients/**"])
     let manifest = [%s].filter { name => src.exists(name) }
     let clients = src.glob("clients/**").filter { path => path.hasSuffix("/") == false }
     let installContext = (manifest + clients).reduce(directory) { acc, path =>
       acc.withFile(path, src.file(path).sync(keyByContent: true))
     }
-    `, strings.Join(names, ", "))
+    `, list, list)
 }
 
 // dangResourceContext renders the `resourceContext` binding: everything the
