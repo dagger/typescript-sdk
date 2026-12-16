@@ -47,6 +47,8 @@ export async function deriveResources(
   workspaceRoot: string,
   modulePath: string,
   sourceDir: string,
+  // Read from the module alone, an outside import never resolves: count it anyway.
+  unresolvedEscapes = false,
 ): Promise<DerivedResource[]> {
   const moduleRoot = path.resolve(workspaceRoot, modulePath)
   const found = new Map<string, string>()
@@ -72,6 +74,9 @@ export async function deriveResources(
 
       const target = resolveRelative(file, specifier)
       if (target === undefined) {
+        if (unresolvedEscapes) {
+          add(path.dirname(path.resolve(path.dirname(file), specifier)), file)
+        }
         continue
       }
 

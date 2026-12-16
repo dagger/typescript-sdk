@@ -1,5 +1,8 @@
 import { describe, it } from "mocha"
 import assert from "node:assert/strict"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
 
 import { deriveResources } from "../imports.js"
 
@@ -106,5 +109,15 @@ describe("Resources derived from imports", () => {
     // static can tell. Reading a file is a Workspace argument's job — the
     // caller passes one, and it reaches anything in the workspace.
     assert.ok(!(await patterns()).some((p) => p.includes("data")))
+  })
+
+  it("counts an outside import it cannot resolve when asked to", async () => {
+    const alone = fs.mkdtempSync(path.join(os.tmpdir(), "derive-alone-"))
+    fs.cpSync(path.join(workspace, "app"), alone, { recursive: true })
+    const derived = async (unresolvedEscapes: boolean) =>
+      (await deriveResources(alone, ".", "src", unresolvedEscapes)).map((r) => r.pattern)
+
+    assert.ok(!(await derived(false)).includes("../shared"))
+    assert.ok((await derived(true)).includes("../shared"))
   })
 })

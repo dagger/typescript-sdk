@@ -30,7 +30,7 @@ async function listFiles(dir = ".") {
 }
 
 // src/module/introspector/imports.ts
-async function deriveResources(workspaceRoot, modulePath, sourceDir) {
+async function deriveResources(workspaceRoot, modulePath, sourceDir, unresolvedEscapes = false) {
   const moduleRoot = path2.resolve(workspaceRoot, modulePath);
   const found = new Map;
   const add = (target, origin) => {
@@ -48,6 +48,9 @@ async function deriveResources(workspaceRoot, modulePath, sourceDir) {
       }
       const target = resolveRelative(file, specifier);
       if (target === undefined) {
+        if (unresolvedEscapes) {
+          add(path2.dirname(path2.resolve(path2.dirname(file), specifier)), file);
+        }
         continue;
       }
       add(path2.dirname(target), file);

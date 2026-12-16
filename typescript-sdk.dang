@@ -2120,7 +2120,7 @@ type TypescriptSdk {
   let importedResources(ws: Workspace!, sourcePath: String!): [String!]! {
     let scanned = ws.directory(
       "/",
-      include: ["**/*.ts", "**/*.mts", "**/*.cts", "**/*.tsx", "**/package.json", "**/tsconfig.json", "**/deno.json"],
+      include: importScanFiles,
       exclude: ["**/node_modules"],
       gitignore: true,
     )
@@ -2134,6 +2134,26 @@ type TypescriptSdk {
     if (printed == "") { [] } else { printed.split("\n") }
   }
 
+  """
+  The files an import can resolve to and the configs an alias can come from:
+  everything the import scan reads.
+  """
+  let importScanFiles: [String!]! = ["**/*.ts", "**/*.mts", "**/*.cts", "**/*.tsx", "**/package.json", "**/tsconfig.json", "**/deno.json"]
+
+  """
+  What the import scan reads, narrowed to the module's own directory: enough to
+  tell whether anything reaches outside it. The generated entrypoint and
+  clients are left out, so writing them does not invalidate the next scan.
+  """
+  let moduleOwnTree(ws: Workspace!, sourcePath: String!): Directory! {
+    ws.directory(
+      "/" + sourcePath,
+      include: importScanFiles,
+      exclude: ["**/node_modules", dangEntrypointDir, "clients"],
+      gitignore: true,
+    )
+  }
+
 
   """
   Scan the user's source into the typedef JSON every generated dispatch file is
@@ -2141,6 +2161,9 @@ type TypescriptSdk {
 
   Split out from the renderers because all three read it and the scan is the
   expensive half: one node, one cache entry, however many files come out of it.
+
+  Given `moduleTree`, the scan first derives the module's resources from it,
+  and returns "" instead of a typedef when an import reaches outside it.
   """
   let moduleTypedefJSON(
     moduleName: String!,
@@ -2149,6 +2172,7 @@ type TypescriptSdk {
     clients: Directory!,
     scanDir: String!,
     includes: Directory!,
+    moduleTree: Directory,
   ): String! {
     # The introspector resolves a dependency type a user function references
     # (e.g. returning a Hello) by name across the generated files it is handed.
@@ -2175,7 +2199,14 @@ type TypescriptSdk {
     #
     # The introspector's arguments stay relative to its workdir, which is what
     # keeps a recorded source path module-relative however deep scanDir is.
-    introspector
+    let scanner = if (moduleTree == null) {
+      introspector
+    } else {
+      introspector
+        .withDirectory("/module", moduleTree)
+        .withEnvVariable("DERIVE_RESOURCES_ROOT", "/module")
+    }
+    scanner
       .withDirectory("/work", includes)
       .withWorkdir(scanDir)
       .withDirectory(scanDir + "/src", source)
@@ -2322,8 +2353,7 @@ type TypescriptSdk {
     image: String!,
     targets: [ClientTarget!]!,
     repoURL: String!,
-    includes: [String!]!,
-    includeTree: Directory!,
+    ws: Workspace!,
   ): Directory! {
     let bindings = generateModuleBindings(moduleSource.introspectionSchemaJson.contents, moduleName, targets, repoURL, sourcePath)
     # The embedded layout's sdk/ carries the client files and the loader flat
@@ -2331,10 +2361,29 @@ type TypescriptSdk {
     # into node_modules, and it cannot be told to mount anything else.
     let sdk = if (legacyRuntime == false) { moduleSdkDirectory(bindings) } else { embeddedSdkDirectory(bindings) }
     let clients = if (legacyRuntime == false) { moduleClientsDirectory(bindings) } else { directory }
+    # Only for an entrypoint. A `[runtime]` module's files come from the module
+    # source the engine loads, which this SDK does not assemble, so deriving
+    # anything for it would widen the scan's tree past what the module would
+    # really have at run time.
+    #
+    # Most modules import nothing from outside their directory, so the scan
+    # first tries the module alone: one exec, keyed on the module rather than
+    # the workspace. Only a module reaching outside pays for the workspace-wide
+    # import scan and a second typedef scan over what it derives.
+    let contained = if (legacyRuntime) {
+      ""
+    } else {
+      moduleTypedefJSON(moduleName, source, sdk, clients, "/work", directory, moduleOwnTree(ws, sourcePath))
+    }
+    let includes = if (legacyRuntime or contained != "") { [] } else { importedResources(ws, sourcePath) }
     # With includes the module is scanned from inside a workspace-rooted tree,
     # at its own path, rather than on its own at the root of one.
     let scanDir = if (includes.length == 0) { "/work" } else { "/work/" + sourcePath }
-    let typedef = moduleTypedefJSON(moduleName, source, sdk, clients, scanDir, includeTree)
+    let typedef = if (contained != "") {
+      contained
+    } else {
+      moduleTypedefJSON(moduleName, source, sdk, clients, scanDir, includeTree(ws, includes), null)
+    }
     let clientNames = bindingAliasModules(bindings)
     let coreSpec = moduleCoreSpec(existing, runtime)
 
@@ -2555,12 +2604,6 @@ type TypescriptSdk {
     # one exec to catch.
     let image = if (legacyRuntime == false) { effectiveBaseImage(ws, sourcePath, rt) } else { "" }
 
-    # Only for an entrypoint. A `[runtime]` module's files come from the module
-    # source the engine loads, which this SDK does not assemble, so deriving
-    # anything for it would widen the scan's tree past what the module would
-    # really have at run time.
-    let includes = if (legacyRuntime) { [] } else { importedResources(ws, sourcePath) }
-
     moduleDirectory(
       # The module the engine loads, as the engine sees it: an `[entrypoint]`
       # one is staged with its final manifest and generated dang.toml already.
@@ -2576,8 +2619,7 @@ type TypescriptSdk {
       image,
       targets,
       workspaceRepoURL(ws, scope),
-      includes,
-      includeTree(ws, includes),
+      ws,
     )
   }
 
