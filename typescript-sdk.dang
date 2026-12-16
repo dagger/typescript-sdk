@@ -1733,8 +1733,9 @@ type TypescriptSdk {
   cache mounts and the output path, each free to drift from the others.
   """
   let goHelper(name: String!): Container! {
+    # The exact toolchain image engines beta.28 to beta.32 bake in for their Go SDK, so a cold engine needs no pull.
     container
-      .from("golang:1.25-alpine")
+      .from("golang:1.27-alpine@sha256:d200d2dd76b03a99b52651fd1325aff7dcd35422c35c01bac56571b0507f3deb")
       .withoutEntrypoint
       .withMountedCache("/go/pkg/mod", cacheVolume("go-mod"))
       .withMountedCache("/root/.cache/go-build", cacheVolume("go-build"))
