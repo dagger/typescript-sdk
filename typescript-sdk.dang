@@ -164,15 +164,70 @@ type TypescriptSdk {
 
   Each is spelled `version:` so config-updater writes a registry dependency
   instead of a path, at whatever the facade pins — one source for the versions,
-  so a scope cannot end up resolving two of anything.
+  so a scope cannot end up resolving two of anything. core is the exception,
+  at the module's own `coreSpec` (moduleCoreSpec).
   """
-  let libraryDepPairs: [String!]! {
+  let libraryDepPairs(coreSpec: String!): [String!]! {
     if (aggregatedClient) {
       []
     } else {
       ["core", "session", "connect", "module", "telemetry"].map { layer =>
-        layer + "=version:" + facadePin(layer)
+        layer + "=version:" + (if (layer == "core") { coreSpec } else { facadePin(layer) })
       }
+    }
+  }
+
+  """
+  What a module pins @dagger.io/core at: what its manifest already names, and
+  otherwise — at `module init` — the caller's engine release (defaultCoreSpec).
+
+  The module process declares the core it installed (dangCoreVersionMember), so
+  the core is what picks the API a module gets, and a new module should get its
+  engine's. Kept once written, so the version is the module's to move and
+  generating on another engine does not move it. Read off the manifest's text,
+  where config-updater and every package manager write `"name": "value"`.
+  """
+  let moduleCoreSpec(existing: Directory!, runtime: Runtime!): String! {
+    let file = if (runtime == Runtime.DENO) { "deno.json" } else { "package.json" }
+    let marker = if (runtime == Runtime.DENO) { "\"@dagger.io/core\": \"npm:@dagger.io/core@" } else { "\"@dagger.io/core\": \"" }
+    let declared = if (existing.exists(file)) {
+      existing.file(file).contents.split(marker).dropFirst(1).join("").split("\"").takeFirst(1).join("")
+    } else {
+      ""
+    }
+    if (declared != "") { declared } else { defaultCoreSpec(runtime) }
+  }
+
+  """
+  The core a module without one gets: the release of the engine generating it,
+  bounded to that release and its republishes as facade-manifest.cjs bounds the
+  bundle's, or `~` under Deno (see moduleConfigDirectory).
+
+  The bundle's release instead where the engine's has no core on npm:
+  dagger/dagger publishes one per release only as of v1.0.0-beta.31 (see
+  noRemoteCoreLib), and anything but a release or a beta is not assumed to
+  have one.
+
+  shortcut: a dev engine reports the release it will become, which has no core
+  until it ships, so a module initialized on one fails its first install; ask
+  the registry here if that becomes common.
+  """
+  let defaultCoreSpec(runtime: Runtime!): String! {
+    let engine = releaseOf(version).trimPrefix("v")
+    let published = if (engine.containsMatch("^[0-9]+\\.[0-9]+\\.[0-9]+(-beta\\.[0-9]+(\\.[0-9]+)*)?$") == false) {
+      false
+    } else if (engine.hasPrefix("1.0.0-beta.")) {
+      (JSON.decode(engine.trimPrefix("1.0.0-beta.").split(".").takeFirst(1).join("")) :: Int!) >= 31
+    } else {
+      true
+    }
+    let release = if (published) { engine } else { bundleEngineVersion.trimPrefix("v") }
+    if (runtime == Runtime.DENO) {
+      "~" + release
+    } else {
+      let parts = release.split(".")
+      let next = parts.dropLast(1).join(".") + "." + toString((JSON.decode(parts.takeLast(1).join("")) :: Int!) + 1)
+      ">=" + release + " <" + next
     }
   }
 
@@ -2251,6 +2306,7 @@ type TypescriptSdk {
     let scanDir = if (includes.length == 0) { "/work" } else { "/work/" + sourcePath }
     let typedef = moduleTypedefJSON(moduleName, source, sdk, clients, scanDir, includeTree)
     let clientNames = bindingAliasModules(bindings)
+    let coreSpec = moduleCoreSpec(existing, runtime)
 
     # Two layouts. Under an entrypoint every client is a self-contained package
     # in clients/<name>/, with the scope's own @dagger.io/dagger beside them as
@@ -2259,7 +2315,7 @@ type TypescriptSdk {
     # inside sdk/, resolved by tsconfig alias.
     let base = if (legacyRuntime == false) {
       directory
-        .withDirectory("clients", withClientPackageManifests(clients, clientNames))
+        .withDirectory("clients", withClientPackageManifests(clients, clientNames, coreSpec))
         .withDirectory("clients/dagger", corePackageOrEmpty(bindings))
         .withFile(dangEntrypointDir + "/" + dispatchFileName, generateModuleDispatcher(typedef, moduleSource))
         .withFile(
@@ -2278,17 +2334,18 @@ type TypescriptSdk {
     # speculatively so a module whose source imports its own client can load,
     # and the second pass corrects the set to what exists.
     let aliasModules = clientNames.filter { m => m != moduleName } + [moduleName]
-    base.withDirectory(".", moduleConfigDirectory(existing, runtime, aliasModules, clientNames))
+    base.withDirectory(".", moduleConfigDirectory(existing, runtime, aliasModules, clientNames, coreSpec))
   }
 
   """
   Complete each generated client package with its manifest: codegen nests the
   files (clients/<name>/<name>.gen.ts, loader.gen.ts beside them), and this adds
-  the package.json that makes each directory npm-installable.
+  the package.json that makes each directory npm-installable. `coreSpec` is the
+  core the scope itself declares, so a client cannot install a second one.
   """
-  let withClientPackageManifests(clients: Directory!, clientNames: [String!]!): Directory! {
+  let withClientPackageManifests(clients: Directory!, clientNames: [String!]!, coreSpec: String!): Directory! {
     clientNames.reduce(clients) { acc, name =>
-      acc.withNewFile(name + "/package.json", clientPackageJSON(name, clientNames))
+      acc.withNewFile(name + "/package.json", clientPackageJSON(name, clientNames, coreSpec))
     }
   }
 
@@ -2327,9 +2384,10 @@ type TypescriptSdk {
   the module's own clients/dagger and each generated client — the self client
   included, since it only exists when the user asked for it — are file:
   dependencies. The embedded layout keeps its tsconfig path aliases. Callers
-  derive the name set from the bindings of the pass they are writing.
+  derive the name set from the bindings of the pass they are writing, and core
+  from moduleCoreSpec.
   """
-  let moduleConfigDirectory(existing: Directory!, runtime: Runtime!, aliasModules: [String!]!, clientNames: [String!]!): Directory! {
+  let moduleConfigDirectory(existing: Directory!, runtime: Runtime!, aliasModules: [String!]!, clientNames: [String!]!, coreSpec: String!): Directory! {
     let configUpdater = configUpdaterBuilder
       .withDirectory("/existing", existing)
       .withDirectory("/out", directory)
@@ -2386,11 +2444,7 @@ type TypescriptSdk {
         []
       } else {
         ["core", "session", "connect", "module", "telemetry"].map { layer =>
-          let spec = if (layer == "core") {
-            "~" + bundleEngineVersion.trimPrefix("v")
-          } else {
-            facadePin(layer)
-          }
+          let spec = if (layer == "core") { coreSpec } else { facadePin(layer) }
           layer + "=npm:@dagger.io/" + layer + "@" + spec
         }
       }
@@ -2417,7 +2471,7 @@ type TypescriptSdk {
       # through node_modules after an install, so the tsconfig carries no path
       # alias at all — "-" writes none and removes one an earlier layout left.
       configUpdater
-        .withExec(["config-updater", "shared-deps", "/existing/package.json", "/out/package.json", coreRelOrNone] + libraryDepPairs + clientPairs)
+        .withExec(["config-updater", "shared-deps", "/existing/package.json", "/out/package.json", coreRelOrNone] + libraryDepPairs(coreSpec) + clientPairs)
         .withExec(["config-updater", "tsconfig", "/existing/tsconfig.json", "/out/tsconfig.json", "-", "clients"])
         .directory("/out")
     } else {
@@ -2929,6 +2983,7 @@ type TypescriptSdk {
       )
       let clientNames = bindingAliasModules(bindings)
       let aliasModules = clientNames.filter { m => m != name } + [name]
+      let coreSpec = moduleCoreSpec(existing, rt)
 
       # Add the self client and re-render the loader — the second pass's set is
       # a superset of the first's, so replacing the client tree adds the self
@@ -2939,14 +2994,14 @@ type TypescriptSdk {
         let clients = moduleClientsDirectory(bindings)
         generated
           .withoutDirectory("clients")
-          .withDirectory("clients", withClientPackageManifests(clients, clientNames))
+          .withDirectory("clients", withClientPackageManifests(clients, clientNames, coreSpec))
           .withDirectory("clients/dagger", corePackageOrEmpty(bindings))
-          .withDirectory(".", moduleConfigDirectory(existing, rt, aliasModules, clientNames))
+          .withDirectory(".", moduleConfigDirectory(existing, rt, aliasModules, clientNames, coreSpec))
       } else {
         generated
           .withoutDirectory("sdk")
           .withDirectory("sdk", embeddedSdkDirectory(bindings))
-          .withDirectory(".", moduleConfigDirectory(existing, rt, aliasModules, clientNames))
+          .withDirectory(".", moduleConfigDirectory(existing, rt, aliasModules, clientNames, coreSpec))
       }
     }
   }
@@ -3136,6 +3191,7 @@ type TypescriptSdk {
     withClientPackageManifests(
       modules.reduce(directory) { acc, name => acc.withDirectory(name, bindings.directory(name)) },
       modules,
+      facadePin("core"),
     ).withDirectory("dagger", corePackage(bindings))
   }
 
@@ -3146,7 +3202,7 @@ type TypescriptSdk {
   installing one client links everything it can reference. The version is a
   placeholder npm requires for a file: dependency to resolve at all.
   """
-  let clientPackageJSON(name: String!, modules: [String!]!): String! {
+  let clientPackageJSON(name: String!, modules: [String!]!, coreSpec: String!): String! {
     # On a `registryLib` scope a client is an independent package: it names the
     # published packages it imports rather than reaching the scope's local
     # facade by path. Both, because the two halves of its runtime live apart —
@@ -3161,7 +3217,7 @@ type TypescriptSdk {
     # dependency; Deno would have refused it.
     let runtimeDeps = if (aggregatedClient == false) {
       [
-        "  \"@dagger.io/core\": \"" + facadePin("core") + "\"",
+        "  \"@dagger.io/core\": \"" + coreSpec + "\"",
         "  \"@dagger.io/session\": \"" + facadePin("session") + "\"",
       ]
     } else {

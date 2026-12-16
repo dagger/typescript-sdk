@@ -154,6 +154,16 @@ that release. So the core follows the SDK release, not the engine: updating the
 engine and running `dagger generate` writes nothing, and updating the SDK is
 what changes the generated core.
 
+A module that resolves the library from npm, the default, has no core copy of
+its own. It installs `@dagger.io/core`, and its process declares the release it
+installed, so that release decides the API the module gets. `module init` pins
+core at the release of the engine running it, as
+`>=1.0.0-beta.32 <1.0.0-beta.33` on a beta.32 engine (`~1.0.0-beta.32` under
+Deno). On an engine older than `v1.0.0-beta.31`, the first release with a core
+on npm, it pins the SDK's own release instead. After init the pin belongs to the
+module: `dagger generate` keeps whatever its manifest names, on any engine, so
+moving to a newer core means editing the pin.
+
 The clients for other modules, the `<module>.gen.ts` files, still come from
 loading those modules on the running engine, which is the only way to get their
 types. They can change when the engine does, and a dependency that uses a core
@@ -169,7 +179,8 @@ SDK release built for it.
 
 Generating an entrypoint module writes `entrypoint/dang.toml`, with Dang language
 `2.1` and `[imports.Dagger] dagger` set to the release the SDK targets. The
-generated program also declares that release in `DAGGER_CLIENT_VERSION`. Language
+generated program also declares that release in `DAGGER_CLIENT_VERSION`, or the
+release of the installed core when the library comes from npm. Language
 `2.1` is the language the entrypoint is written in; parsing a versioned import
 separately needs the Dang implementation at v2.2.0 or later, so older standalone
 Dang tooling may reject the file.
