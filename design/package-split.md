@@ -81,7 +81,7 @@ failure when a standalone script is missing it.
 |---|---|---|
 | Generated client package | whole bundle + its own generated `client.gen.ts` | `@dagger.io/session` + `@dagger.io/core` |
 | Module (user source) | whole bundle, per scope | `@dagger.io/core` + `@dagger.io/module`, plus `@dagger.io/<dep>` per dependency — all declared in its own manifest |
-| Standalone script | whole bundle | `@dagger.io/dagger` facade — a client-only scope keeps one either way |
+| Standalone script | whole bundle | `@dagger.io/core` + `@dagger.io/connect`, declared in the scope's manifest beside each `@dagger.io/<dep>` |
 
 **deno refuses an undeclared transitive dependency.** `Import "@dagger.io/session"
 not a dependency` — even when the resolver has installed it, where node and bun
@@ -102,10 +102,10 @@ branches on the setting.
 re-exports the layers and, with `compat.gen.ts`, re-attaches every client's root
 fields to the core `dag` so pre-1.0 `dag.<dep>()` keeps resolving. A module
 written before the split generates unchanged under `noRemoteCoreLib` +
-`globalClient`, which is the migration path rather than the destination. The one
-place it is not optional is a client-only scope: `clientDirectory` writes the
-facade and the scope manifest links it regardless of the setting, so a
-standalone script still imports `@dagger.io/dagger`.
+`globalClient`, which is the migration path rather than the destination. A
+client-only scope follows the same setting: without it the scope declares core,
+session and connect itself, and a standalone script imports `dag` from
+`@dagger.io/core` and `connection` from `@dagger.io/connect`.
 
 An earlier revision of this page had it the other way round — "users never type
 `@dagger.io/core` or `@dagger.io/module`", with the facade as the permanent
