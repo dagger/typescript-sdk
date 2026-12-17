@@ -300,7 +300,7 @@ What a scope gets depends on what the scope is:
 | Scope | Client output |
 | --- | --- |
 | A module | `clients/` (the library plus its per-module clients) and `entrypoint/`; under `legacyRuntime`, an `sdk/` holding both instead |
-| Your own project | `clients/` — the library plus one package per target, wired through your `package.json` |
+| Your own project | `clients/` — one package per target, wired through your `package.json` |
 
 A module keeps its targets in `clients/`, beside the library: every module — a
 dependency, a recorded target, the module itself — becomes its own
@@ -370,28 +370,28 @@ as real npm packages under the scope:
 
 ```
 <scope>/
-  package.json     yours; gains a file: dependency on each package below
+  package.json     yours; gains the library and a file: dependency on each
+                   package below
   clients/
-    dagger/        the @dagger.io/dagger library; a facade over the published
-                   layers, or the vendored bundle under noRemoteCoreLib
     <module>/      one package per target, named @dagger.io/<module>
 ```
 
-The scope's `package.json` is the link. The SDK writes
-`"@dagger.io/dagger": "file:./clients/dagger"` and one
+The scope's `package.json` is the link. The SDK writes `@dagger.io/core`,
+`@dagger.io/session` and `@dagger.io/connect` from npm and one
 `"@dagger.io/<module>": "file:./clients/<module>"` per target into its
 `dependencies`, pins `typescript` unless you declare one in any section, and
 sets `"type": "module"` when the field is absent. That is the whole edit: every
 other key is yours, an explicit `"type"` — `"commonjs"` included — stays, and
-you run the install. Each client's own `file:` dependencies pull the library
-(and any sibling it references) along:
+you run the install. Each client declares the library and any sibling it
+references, so it installs on its own as well:
 
 ```sh
 npm install
 ```
 
 ```ts
-import { connection, dag } from "@dagger.io/dagger"
+import { connection } from "@dagger.io/connect"
+import { dag } from "@dagger.io/core"
 import { api } from "@dagger.io/api"
 
 await connection(async () => {
@@ -415,24 +415,31 @@ with `.js` import specifiers and plain `node main.ts` rejects those with
 No path aliases — plain package resolution, against the published layers by
 default, or against the vendored offline tree under `noRemoteCoreLib`.
 
+Under `noRemoteCoreLib` or `globalClient` the scope gets the library as
+`clients/dagger/` instead, the vendored bundle or the facade, linked as
+`"@dagger.io/dagger": "file:./clients/dagger"` in place of the three layers,
+and the code imports `connection` and `dag` from `@dagger.io/dagger`.
+
 The installed `@dagger.io/core` decides the API a client gets, so the scope pins
 it the way a module does (see "The engine release a module targets"): the first
 generate takes the engine's release, and a later one keeps the pin until you
-move it. The pin is in `clients/dagger/package.json`, and every client package
-declares the same one, so the scope installs a single core. To take a newer
-core, edit that entry, or delete it to pin the running engine's release, and run
-`dagger generate`: the client packages follow.
+move it. The pin is the scope's own `@dagger.io/core` dependency, or under
+`globalClient` the facade's, in `clients/dagger/package.json`, and every client
+package declares the same one, so the scope installs a single core. To take a
+newer core, edit that entry, or delete it to pin the running engine's release,
+and run `dagger generate`: the client packages follow.
 
 A Deno project — one with a `deno.json` — is wired through its import map
-instead: `@dagger.io/dagger` and each `@dagger.io/<module>` land in `deno.json`'s
-`imports`, with the unstable flags the library needs under Deno, and no
+instead: the three layers, as `npm:` specifiers, and each `@dagger.io/<module>`
+land in `deno.json`'s `imports`, with the unstable flags the library needs under Deno, and no
 `package.json` is written — plain `deno check` and `deno run` resolve them, with
 no install and no `--unstable-*` flags.
 
 `clients` is the complete desired set, so `dagger module client rm` is just
 regeneration without that target: its `<module>/` package goes, and the last
-target leaving takes the vendored `dagger/` library and the scope's `file:`
-dependencies with it. Only what the SDK generates is removed — every `*.gen.ts`
+target leaving takes `dagger/`, where there is one, and the scope's `file:`
+dependencies with it. The npm layers stay in `package.json`, like any registry
+dependency; Deno's `imports` lose them with the rest. Only what the SDK generates is removed — every `*.gen.ts`
 under `clients/`, a package's `package.json`, the library's bundle files — and a
 directory only once that leaves nothing in it. A file of your own under
 `clients/`, beside the packages or inside one, stays, and so does the directory

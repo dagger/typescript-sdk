@@ -510,6 +510,7 @@ func runClient(args []string) error {
 		repoURL        = fs.String("workspace-repo-url", "", "Git repository the workspace was loaded from; source-map URLs into it are dropped for the module-relative filename")
 		clientsDir     = fs.String("clients-dir", "", "workspace-relative directory the generated client files land in; source-map filenames are rebased against it")
 		coreFile       = fs.String("core-file", "", "core client file to ship as it is, in place of one rendered from the schema")
+		splitClients   = fs.Bool("split-clients", false, "the scope has no @dagger.io/dagger facade: each client imports @dagger.io/core and @dagger.io/session by name")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -528,7 +529,7 @@ func runClient(args []string) error {
 
 	// A standalone client scope is a module scope with no module of its own:
 	// every target is external, rendered as the same per-module client with the
-	// same vendored-library imports. The clients sit flat (the scope is nothing
+	// same library imports. The clients sit flat (the scope is nothing
 	// but its clients) and there is no entrypoint, so no loader.
 	var bound []generator.BoundModule
 	schemas := make([]*introspection.Schema, 0, len(meta.Modules))
@@ -551,8 +552,9 @@ func runClient(args []string) error {
 	schema.StripSourceMapURLs(*repoURL)
 
 	gen := &typescriptgenerator.TypeScriptGenerator{Config: generator.Config{
-		OutputDir: *outputDir,
-		Engine:    bindingsEngine(),
+		OutputDir:    *outputDir,
+		SplitClients: *splitClients,
+		Engine:       bindingsEngine(),
 		ModuleConfig: &generator.ModuleGeneratorConfig{
 			BoundModules:    bound,
 			FlatClients:     true,

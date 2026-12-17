@@ -227,6 +227,21 @@ func TestRunClient(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(client), `from "@dagger.io/dagger"`)
 	require.Contains(t, string(client), "withServe({ key: \"app\"")
+
+	// Without the facade a client names the packages it needs, which is what
+	// lets a scope leave clients/dagger out.
+	split := filepath.Join(dir, "split")
+	require.NoError(t, run([]string{
+		"client",
+		"--client-meta-path", meta,
+		"--output", split,
+		"--split-clients",
+	}))
+	client, err = os.ReadFile(filepath.Join(split, "app.gen.ts"))
+	require.NoError(t, err)
+	require.Contains(t, string(client), `from "@dagger.io/session"`)
+	require.Contains(t, string(client), `from "@dagger.io/core"`)
+	require.NotContains(t, string(client), `@dagger.io/dagger`)
 }
 
 // TestRunClientServesEveryTarget covers a scope with several modules: one shared
