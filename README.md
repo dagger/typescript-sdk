@@ -382,8 +382,8 @@ The scope's `package.json` is the link. The SDK writes `@dagger.io/core`,
 `dependencies`, pins `typescript` unless you declare one in any section, and
 sets `"type": "module"` when the field is absent. That is the whole edit: every
 other key is yours, an explicit `"type"` — `"commonjs"` included — stays, and
-you run the install. Each client declares the library and any sibling it
-references, so it installs on its own as well:
+you run the install. Each client declares the library and no other client, so
+it installs on its own as well:
 
 ```sh
 npm install
