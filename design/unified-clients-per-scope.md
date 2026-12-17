@@ -28,7 +28,7 @@ installing one pulls everything it references. The core package carries
 ## 2. A module scope
 
 ```
-$ dagger module init typescript --entrypoint -n test
+$ dagger module init typescript --main --name test
 ```
 
 ```
