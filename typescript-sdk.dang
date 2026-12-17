@@ -149,8 +149,8 @@ type TypescriptSdk {
   aggregated client. An empty directory rather than a branch at each of the two
   placement sites, which are otherwise identical chains.
   """
-  let corePackageOrEmpty(bindings: Directory!): Directory! {
-    if (aggregatedClient) { corePackage(bindings) } else { directory }
+  let corePackageOrEmpty(bindings: Directory!, coreSpec: String!): Directory! {
+    if (aggregatedClient) { corePackage(bindings, coreSpec) } else { directory }
   }
 
   """
@@ -178,30 +178,62 @@ type TypescriptSdk {
   }
 
   """
-  What a module pins @dagger.io/core at. At `module init`, the release of the
-  engine generating it, or the bundle's where that release has no core on npm.
-  After that, what the manifest names, except that a pin in the form coreRange
-  writes moves up to the engine's release once that release is newer and has a
-  core on npm.
-
-  The module process declares the core it installed (dangCoreVersionMember), so
-  the core is what picks the API a module gets, and a module should get its
-  engine's. A pin never moves down, so generating on an older engine does not
-  churn the manifest, and a pin in any other form is the module's own. Read off
-  the manifest's text, where config-updater and every package manager write
-  `"name": "value"`.
+  What a module pins @dagger.io/core at: coreSpecFor what its manifest names,
+  or under node and bun what its facade names, where globalClient leaves core
+  to the facade.
   """
   let moduleCoreSpec(existing: Directory!, runtime: Runtime!): String! {
-    let file = if (runtime == Runtime.DENO) { "deno.json" } else { "package.json" }
-    let marker = if (runtime == Runtime.DENO) { "\"@dagger.io/core\": \"npm:@dagger.io/core@" } else { "\"@dagger.io/core\": \"" }
-    let declared = if (existing.exists(file)) {
-      existing.file(file).contents.split(marker).dropFirst(1).join("").split("\"").takeFirst(1).join("")
+    let declared = if (runtime == Runtime.DENO) {
+      corePinIn(existing, "deno.json", "npm:@dagger.io/core@")
+    } else {
+      let manifest = corePinIn(existing, "package.json", "")
+      if (manifest != "") { manifest } else { corePinIn(existing, "clients/dagger/package.json", "") }
+    }
+    coreSpecFor(declared, runtime)
+  }
+
+  """
+  What a client-only scope's packages pin @dagger.io/core at: coreSpecFor what
+  its facade, clients/dagger, names. In package.json's form whatever the
+  runtime, since package.json is the only file that carries it.
+  """
+  let clientCoreSpec(clients: Directory!): String! {
+    coreSpecFor(corePinIn(clients, "dagger/package.json", ""), Runtime.NODE)
+  }
+
+  """
+  The @dagger.io/core entry of the manifest at `path`, past `prefix`, or empty
+  when there is none. Read off the text, where config-updater and every package
+  manager write `"name": "value"`.
+  """
+  let corePinIn(dir: Directory!, path: String!, prefix: String!): String! {
+    if (dir.exists(path)) {
+      dir.file(path).contents.split("\"@dagger.io/core\": \"" + prefix).dropFirst(1).join("").split("\"").takeFirst(1).join("")
     } else {
       ""
     }
+  }
+
+  """
+  What a scope pins @dagger.io/core at, given the pin it already declares. With
+  none, the release of the engine generating it, or the bundle's where that
+  release has no core on npm. After that, the declared pin, except that one in
+  the form coreRange writes moves up to the engine's release once that release
+  is newer and has a core on npm.
+
+  The installed core picks the API a scope gets: a module's process declares
+  its release (dangCoreVersionMember), and a client's session announces it. So
+  a scope should get its engine's. A pin never moves down, so generating on an
+  older engine does not churn a manifest, and a pin in any other form is the
+  scope's own. A scope that carries the library installs no core, so it keeps
+  what it declares and asks npm nothing.
+  """
+  let coreSpecFor(declared: String!, runtime: Runtime!): String! {
     let pinned = if (runtime == Runtime.DENO) { declared.trimPrefix("~") } else { declared.trimPrefix(">=").split(" ").takeFirst(1).join("") }
     let engine = releaseOf(version).trimPrefix("v")
-    if (declared == "") {
+    if (registryLib == false) {
+      declared
+    } else if (declared == "") {
       coreRange(if (isCoreRelease(engine) and corePublished(engine)) { engine } else { bundleEngineVersion.trimPrefix("v") }, runtime)
     } else if (isCoreRelease(pinned) == false or declared != coreRange(pinned, runtime)) {
       declared
@@ -751,11 +783,15 @@ type TypescriptSdk {
   instead the facade's own source over the published layers — the bundle's
   facade/, assembled by the packager so the surface cannot drift from what the
   library exports — and the bindings are not copied in at all, because
-  @dagger.io/core carries them.
+  @dagger.io/core carries them. Its manifest pins that core at the scope's
+  `coreSpec` rather than the bundle's release, so the facade installs the same
+  core the scope's other packages name.
   """
-  let corePackage(bindings: Directory!): Directory! {
+  let corePackage(bindings: Directory!, coreSpec: String!): Directory! {
     if (registryLib) {
-      tsBundle.directory("facade")
+      let facade = tsBundle.directory("facade")
+      let entry = "\"@dagger.io/core\": \""
+      facade.withNewFile("package.json", facade.file("package.json").contents.replace(entry + facadePin("core") + "\"", entry + coreSpec + "\""))
     } else {
       moduleSdkDirectory(bindings).withNewFile("package.json", corePackageJSON)
     }
@@ -2346,7 +2382,7 @@ type TypescriptSdk {
     let base = if (legacyRuntime == false) {
       directory
         .withDirectory("clients", withClientPackageManifests(clients, clientNames, coreSpec))
-        .withDirectory("clients/dagger", corePackageOrEmpty(bindings))
+        .withDirectory("clients/dagger", corePackageOrEmpty(bindings, coreSpec))
         .withFile(dangEntrypointDir + "/" + dispatchFileName, generateModuleDispatcher(typedef, moduleSource))
         .withFile(
           dangEntrypointDir + "/" + dangEntrypointFile,
@@ -2516,8 +2552,9 @@ type TypescriptSdk {
 
   """
   Read a module's current config files so regeneration preserves user settings
-  rather than resetting them. Filtered from the workspace root so a module
-  without any of them simply yields an empty directory.
+  rather than resetting them, plus its facade's manifest, where globalClient
+  keeps the core pin. Filtered from the workspace root so a module without any
+  of them simply yields an empty directory.
   """
   let existingModuleConfig(ws: Workspace!, sourcePath: String!): Directory! {
     let prefix = if (sourcePath == ".") { "" } else { sourcePath + "/" }
@@ -2525,6 +2562,7 @@ type TypescriptSdk {
       prefix + "package.json",
       prefix + "tsconfig.json",
       prefix + "deno.json",
+      prefix + "clients/dagger/package.json",
     ])
     if (sourcePath == ".") {
       filtered
@@ -3025,7 +3063,7 @@ type TypescriptSdk {
         generated
           .withoutDirectory("clients")
           .withDirectory("clients", withClientPackageManifests(clients, clientNames, coreSpec))
-          .withDirectory("clients/dagger", corePackageOrEmpty(bindings))
+          .withDirectory("clients/dagger", corePackageOrEmpty(bindings, coreSpec))
           .withDirectory(".", moduleConfigDirectory(existing, rt, aliasModules, clientNames, coreSpec))
       } else {
         generated
@@ -3215,14 +3253,14 @@ type TypescriptSdk {
   another project, a module. Each declares its dependencies as file: links, so
   installing a client pulls the core (and any sibling it references) along.
   """
-  let clientDirectory(bindings: Directory!): Directory! {
+  let clientDirectory(bindings: Directory!, coreSpec: String!): Directory! {
     let modules = packagedClientNames(bindings)
 
     withClientPackageManifests(
       modules.reduce(directory) { acc, name => acc.withDirectory(name, bindings.directory(name)) },
       modules,
-      facadePin("core"),
-    ).withDirectory("dagger", corePackage(bindings))
+      coreSpec,
+    ).withDirectory("dagger", corePackage(bindings, coreSpec))
   }
 
   """
@@ -3303,7 +3341,7 @@ type TypescriptSdk {
       let cleared = prunedOwnedFiles(ws, dir, directory)
       withScopeClientLinks(withoutLegacyScopeClients(prunedClientPackages(cleared, base, []), base), base, rt, [])
     } else {
-      let generated = clientDirectory(generateClientBindings(targets, scopeRepoURL(ws, base, targets), dir))
+      let generated = clientDirectory(generateClientBindings(targets, scopeRepoURL(ws, base, targets), dir), clientCoreSpec(existingDir(ws, dir)))
       let modules = packagedClientNames(generated)
       # What earlier layouts left behind moves under clients/ with the
       # regeneration: packages directly in the scope (the marker scan) and the
