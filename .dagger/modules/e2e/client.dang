@@ -592,8 +592,8 @@ type ClientChecks {
   """
   A scope serving two targets gets one shared library package and one package
   per target, each serving its own module — no per-target duplication of the
-  core API, no central serve, and each package linking the sibling it might
-  reference.
+  core API, no central serve, and no package depending on another: neither
+  client can reference the other's types (dependencyTypesRefusedCheck).
   """
   multipleClientsCheck(ws: Workspace!): Void @check {
     let path = clientDir(fixtures.clientOutput)
@@ -614,15 +614,17 @@ type ClientChecks {
     Asserts.generated(changes, path + "/generate-app/generate-app.gen.ts")
 
     # Each client serves its own module, in its own file — not a central
-    # bootstrap in the core — and links its sibling as a file: dependency.
+    # bootstrap in the core — and stands alone: it neither imports nor depends
+    # on the other.
     let tree = changes.after.directory(path)
     servesLocalModule(tree.file("client-app/client-app.gen.ts").contents, fixtures.clientModule, "the first target's client should serve its own module")
     servesLocalModule(tree.file("generate-app/generate-app.gen.ts").contents, fixtures.generateModule, "the second target's client should serve its own module")
-    Asserts.stringContains(
-      tree.file("client-app/package.json").contents,
-      "\"@dagger.io/generate-app\": \"file:../generate-app\"",
-      "a client package should link its siblings",
-    )
+    [["client-app", "generate-app"], ["generate-app", "client-app"]].each { pair =>
+      let own = pair.takeFirst(1).join("")
+      let other = pair.dropFirst(1).join("")
+      Asserts.stringNotContains(tree.file(own + "/" + own + ".gen.ts").contents, "@dagger.io/" + other, own + "'s client should not import " + other)
+      Asserts.stringNotContains(tree.file(own + "/package.json").contents, "@dagger.io/" + other, own + "'s package should not depend on " + other)
+    }
 
     null
   }
@@ -810,6 +812,49 @@ type ClientChecks {
       .stdout
 
     Asserts.stringContains(out, "function object function", "the scope's packages should load under deno. Got: " + out)
+
+    null
+  }
+
+  """
+  A module's API names only core types and its own, so no generated client
+  imports another and each client package depends on the library alone. Not
+  this SDK's guarantee but the engine's, since a target can be written in any
+  SDK: it refuses a module whose field, function return or argument is typed by
+  a dependency's object.
+
+  Probed with the smallest modules that try each, Dang so no codegen stands
+  between the module and the engine, plus one that uses the same dependency
+  only inside, so a refusal is the rule and not the fixture. If this starts
+  failing, the engine has opened one of these, and a client package has to
+  declare the siblings its client imports again.
+  """
+  dependencyTypesRefusedCheck(ws: Workspace!): Void @check {
+    let tree = directory
+      .withNewFile("b/dagger.json", "{\"name\": \"b\", \"engineVersion\": \"latest\", \"sdk\": {\"source\": \"dang\"}}\n")
+      .withNewFile("b/main.dang", "type B {\n  pub thing: Thing! {\n    Thing(label: \"from b\")\n  }\n}\n\ntype Thing {\n  pub label: String!\n}\n")
+
+    [
+      {{name: "inside", body: "type AInside {\n  pub label: String! {\n    b.thing.label\n  }\n}\n", want: ""}},
+      {{name: "ret", body: "type ARet {\n  pub borrowed: BThing! {\n    b.thing\n  }\n}\n", want: "object \"ARet\" function \"borrowed\" cannot return external type from dependency module \"b\""}},
+      {{name: "arg", body: "type AArg {\n  pub takes(thing: BThing!): String! {\n    thing.label\n  }\n}\n", want: "object \"AArg\" function \"takes\" arg \"thing\" cannot reference external type from dependency module \"b\""}},
+      {{name: "field", body: "type AField {\n  pub held: BThing!\n}\n", want: "object \"AField\" field \"held\" cannot reference external type from dependency module \"b\""}},
+    ].each { probe =>
+      let dir = "a-" + probe.name
+      let source = tree
+        .withNewFile(dir + "/dagger.json", "{\"name\": \"" + dir + "\", \"engineVersion\": \"latest\", \"sdk\": {\"source\": \"dang\"}, \"dependencies\": [{\"name\": \"b\", \"source\": \"../b\"}]}\n")
+        .withNewFile(dir + "/main.dang", probe.body)
+        .asWorkspace
+        .moduleSource("/" + dir)
+      let got = { "loaded " + toString(source.asModule.objects.{{kind}}.length) } rescue {
+        err: Error! => err.message
+      }
+      if (probe.want == "") {
+        Asserts.assert(got.hasPrefix("loaded"), "a module using its dependency only inside should load. Got: " + got)
+      } else {
+        Asserts.stringContains(got, probe.want, "the engine should refuse " + dir + ". Got: " + got)
+      }
+    }
 
     null
   }

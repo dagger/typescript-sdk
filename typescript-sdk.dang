@@ -2403,7 +2403,7 @@ type TypescriptSdk {
   """
   let withClientPackageManifests(clients: Directory!, clientNames: [String!]!, coreSpec: String!): Directory! {
     clientNames.reduce(clients) { acc, name =>
-      acc.withNewFile(name + "/package.json", clientPackageJSON(name, clientNames, coreSpec))
+      acc.withNewFile(name + "/package.json", clientPackageJSON(name, coreSpec))
     }
   }
 
@@ -3244,8 +3244,8 @@ type TypescriptSdk {
 
   The identical shape a module scope's clients/ gets — these packages resolve
   through npm and can be installed and used anywhere: the scope's own code,
-  another project, a module. Each declares the library and its siblings, so
-  installing a client pulls the core (and any sibling it references) along.
+  another project, a module. Each declares the library and nothing else, so
+  installing a client pulls the core along and no other client.
   """
   let clientDirectory(bindings: Directory!, coreSpec: String!): Directory! {
     let modules = packagedClientNames(bindings)
@@ -3261,24 +3261,24 @@ type TypescriptSdk {
   A client package's manifest: named @dagger.io/<module> — the specifier the
   code imports, and the name it would publish under — with a dependency on the
   library (the published core and session, or the sibling dagger/ package
-  where the scope has one) and a file: one on every sibling client, so
-  installing one client links everything it can reference. The version is a
-  placeholder npm requires for a file: dependency to resolve at all.
+  where the scope has one) and on nothing else. No client imports another:
+  it would only when its module's API named a type another module owns, and
+  the engine refuses that API (client:dependency-types-refused-check). The
+  version is a placeholder npm requires for a file: dependency to resolve at
+  all.
   """
-  let clientPackageJSON(name: String!, modules: [String!]!, coreSpec: String!): String! {
+  let clientPackageJSON(name: String!, coreSpec: String!): String! {
     # On a `registryLib` scope a client is an independent package: it names the
     # published packages it imports rather than reaching the scope's local
     # facade by path. Both, because the two halves of its runtime live apart —
     # `Context` and `BaseClient` in session, `dag` and every core type in core.
-    # Siblings stay relative either way: they are generated beside it, and no
-    # registry has them.
     # On `aggregatedClient`, not `registryLib`: what a client *imports* follows
     # whether a facade exists, so what it *declares* has to follow the same thing
     # or the two disagree. With a registry scope and globalClient together they did:
     # the client imported @dagger.io/dagger and declared core and session
     # instead. node and bun hid it by hoisting the module's own facade
     # dependency; Deno would have refused it.
-    let runtimeDeps = if (aggregatedClient == false) {
+    let deps = if (aggregatedClient == false) {
       [
         "  \"@dagger.io/core\": \"" + coreSpec + "\"",
         "  \"@dagger.io/session\": \"" + facadePin("session") + "\"",
@@ -3286,10 +3286,6 @@ type TypescriptSdk {
     } else {
       ["  \"@dagger.io/dagger\": \"file:../dagger\""]
     }
-    let deps = runtimeDeps +
-      modules
-        .filter { sibling => sibling != name }
-        .map { sibling => "  \"@dagger.io/" + sibling + "\": \"file:../" + sibling + "\"" }
 
     # main/types beside exports for the same reason the core package carries
     # them: generation writes `moduleResolution` only into a tsconfig that has
