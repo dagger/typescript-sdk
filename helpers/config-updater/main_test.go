@@ -926,6 +926,21 @@ func TestUpdateDenoDeps(t *testing.T) {
 }`,
 		},
 		{
+			// A registry scope has no facade: its layers are npm specifiers, and
+			// the facade aliases an earlier generate wrote go.
+			name:       "no facade with clients left maps the layers and drops the facade aliases",
+			denoConfig: wired,
+			coreDir:    "-",
+			modules:    []string{"core=npm:@dagger.io/core@~1.0.0-beta.32", "client-app"},
+			expected: `{
+  "imports": {
+    "@dagger.io/core": "npm:@dagger.io/core@~1.0.0-beta.32",
+    "@dagger.io/client-app": "./clients/client-app/client-app.gen.ts"
+  },
+  "unstable": ["bare-node-builtins", "sloppy-imports", "node-globals", "byonm"]
+}`,
+		},
+		{
 			name: "the last client leaving takes the aliases and the flags, and leaves the user's",
 			denoConfig: `{
   "tasks": {"dev": "deno run main.ts"},

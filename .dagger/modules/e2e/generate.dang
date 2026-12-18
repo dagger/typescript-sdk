@@ -2545,25 +2545,31 @@ type GenerateChecks {
     let ahead = generatedCorePin(ws, "core-pin-ahead", aheadPin)
     Asserts.stringContains(ahead, "\"" + aheadPin + "\"", "a pin above the engine's release should stay. Got: " + ahead)
 
-    # A client-only scope has no manifest of its own to pin core in: its facade,
-    # clients/dagger, carries the pin, and each client package declares the same
-    # one so the scope installs one core.
+    # A client-only scope pins core in its own manifest, as a module does, and
+    # each client package declares the same pin so the scope installs one core.
+    # Seeded the way an earlier generate left it, the pin in a facade the scope
+    # no longer gets, so this also covers carrying that pin over.
     let scope = fixtures.out + "/core-pin-client"
-    let seeded = ws.withNewFile(
-      "/" + scope + "/clients/dagger/package.json",
-      "{\n  \"dependencies\": {\n    \"@dagger.io/core\": \">=1.0.0-beta.25 <1.0.0-beta.26\"\n  }\n}\n",
-    )
+    let seeded = ws
+      .withNewFile("/" + scope + "/package.json", "{\n  \"dependencies\": {\n    \"@dagger.io/dagger\": \"file:./clients/dagger\"\n  }\n}\n")
+      .withNewFile("/" + scope + "/clients/dagger/index.ts", "export {}\n")
+      .withNewFile("/" + scope + "/clients/dagger/telemetry.ts", "export {}\n")
+      .withNewFile(
+        "/" + scope + "/clients/dagger/package.json",
+        "{\n  \"dependencies\": {\n    \"@dagger.io/core\": \">=1.0.0-beta.25 <1.0.0-beta.26\"\n  }\n}\n",
+      )
     let clientScope = Gen.scope(
       seeded, scope, "",
       isModule: false, clients: [seeded.moduleSource("/" + fixtures.clientModule)],
       legacyRuntime: false, noRemoteCoreLib: false,
     )
-    let clients = seeded.withChanges(clientScope).directory("/" + scope + "/clients")
+    let after = seeded.withChanges(clientScope).directory("/" + scope)
     let clientWant = if (published) { "\"@dagger.io/core\": \">=" + engine + " <" } else { "\">=1.0.0-beta.25 <1.0.0-beta.26\"" }
-    ["dagger", "client-app"].each { name =>
-      let manifest = clients.file(name + "/package.json").contents
-      Asserts.stringContains(manifest, clientWant, "a client scope's clients/" + name + " should pin core as a module does. Got: " + manifest)
+    ["package.json", "clients/client-app/package.json"].each { file =>
+      let manifest = after.file(file).contents
+      Asserts.stringContains(manifest, clientWant, "a client scope's " + file + " should pin core as a module does. Got: " + manifest)
     }
+    Asserts.assert(after.exists("clients/dagger") == false, "the facade the pin was carried from should be gone")
 
     null
   }

@@ -178,9 +178,10 @@ type TypescriptSdk {
   }
 
   """
-  What a module pins @dagger.io/core at: coreSpecFor what its manifest names,
-  or under node and bun what its facade names, where globalClient leaves core
-  to the facade.
+  What a scope — a module or a client-only one — pins @dagger.io/core at:
+  coreSpecFor what its manifest names, or under node and bun what its facade
+  names, where globalClient leaves core to the facade (and where a client-only
+  scope kept it before it declared core itself).
   """
   let moduleCoreSpec(existing: Directory!, runtime: Runtime!): String! {
     let declared = if (runtime == Runtime.DENO) {
@@ -190,15 +191,6 @@ type TypescriptSdk {
       if (manifest != "") { manifest } else { corePinIn(existing, "clients/dagger/package.json", "") }
     }
     coreSpecFor(declared, runtime)
-  }
-
-  """
-  What a client-only scope's packages pin @dagger.io/core at: coreSpecFor what
-  its facade, clients/dagger, names. In package.json's form whatever the
-  runtime, since package.json is the only file that carries it.
-  """
-  let clientCoreSpec(clients: Directory!): String! {
-    coreSpecFor(corePinIn(clients, "dagger/package.json", ""), Runtime.NODE)
   }
 
   """
@@ -2411,7 +2403,7 @@ type TypescriptSdk {
   """
   let withClientPackageManifests(clients: Directory!, clientNames: [String!]!, coreSpec: String!): Directory! {
     clientNames.reduce(clients) { acc, name =>
-      acc.withNewFile(name + "/package.json", clientPackageJSON(name, clientNames, coreSpec))
+      acc.withNewFile(name + "/package.json", clientPackageJSON(name, coreSpec))
     }
   }
 
@@ -2551,10 +2543,11 @@ type TypescriptSdk {
   }
 
   """
-  Read a module's current config files so regeneration preserves user settings
+  Read a scope's current config files so regeneration preserves user settings
   rather than resetting them, plus its facade's manifest, where globalClient
-  keeps the core pin. Filtered from the workspace root so a module without any
-  of them simply yields an empty directory.
+  keeps the core pin. A client-only scope reads its pin from the same files.
+  Filtered from the workspace root so a module without any of them simply
+  yields an empty directory.
   """
   let existingModuleConfig(ws: Workspace!, sourcePath: String!): Directory! {
     let prefix = if (sourcePath == ".") { "" } else { sourcePath + "/" }
@@ -3227,7 +3220,7 @@ type TypescriptSdk {
         "--workspace-repo-url", repoURL,
         "--clients-dir", clientsDir,
         "--core-file", "/core.ts",
-      ])
+      ] + splitClientArgs)
       .directory("/out")
   }
 
@@ -3240,18 +3233,19 @@ type TypescriptSdk {
 
   """
   Build a client-only scope's clients/ directory: one npm-installable package per
-  target, with the scope's own @dagger.io/dagger package beside them.
+  target, with the scope's own @dagger.io/dagger package beside them when it has
+  the aggregated client.
 
   ```
   <scope>/clients/
-    dagger/          the scope's @dagger.io/dagger package
+    dagger/          the scope's @dagger.io/dagger package, under aggregatedClient
     <module>/        one package per target, named @dagger.io/<module>
   ```
 
   The identical shape a module scope's clients/ gets — these packages resolve
   through npm and can be installed and used anywhere: the scope's own code,
-  another project, a module. Each declares its dependencies as file: links, so
-  installing a client pulls the core (and any sibling it references) along.
+  another project, a module. Each declares the library and nothing else, so
+  installing a client pulls the core along and no other client.
   """
   let clientDirectory(bindings: Directory!, coreSpec: String!): Directory! {
     let modules = packagedClientNames(bindings)
@@ -3260,30 +3254,31 @@ type TypescriptSdk {
       modules.reduce(directory) { acc, name => acc.withDirectory(name, bindings.directory(name)) },
       modules,
       coreSpec,
-    ).withDirectory("dagger", corePackage(bindings, coreSpec))
+    ).withDirectory("dagger", corePackageOrEmpty(bindings, coreSpec))
   }
 
   """
   A client package's manifest: named @dagger.io/<module> — the specifier the
-  code imports, and the name it would publish under — with a file: dependency
-  on the sibling dagger/ core package and on every sibling client, so
-  installing one client links everything it can reference. The version is a
-  placeholder npm requires for a file: dependency to resolve at all.
+  code imports, and the name it would publish under — with a dependency on the
+  library (the published core and session, or the sibling dagger/ package
+  where the scope has one) and on nothing else. No client imports another:
+  it would only when its module's API named a type another module owns, and
+  the engine refuses that API (client:dependency-types-refused-check). The
+  version is a placeholder npm requires for a file: dependency to resolve at
+  all.
   """
-  let clientPackageJSON(name: String!, modules: [String!]!, coreSpec: String!): String! {
+  let clientPackageJSON(name: String!, coreSpec: String!): String! {
     # On a `registryLib` scope a client is an independent package: it names the
     # published packages it imports rather than reaching the scope's local
     # facade by path. Both, because the two halves of its runtime live apart —
     # `Context` and `BaseClient` in session, `dag` and every core type in core.
-    # Siblings stay relative either way: they are generated beside it, and no
-    # registry has them.
     # On `aggregatedClient`, not `registryLib`: what a client *imports* follows
     # whether a facade exists, so what it *declares* has to follow the same thing
     # or the two disagree. With a registry scope and globalClient together they did:
     # the client imported @dagger.io/dagger and declared core and session
     # instead. node and bun hid it by hoisting the module's own facade
     # dependency; Deno would have refused it.
-    let runtimeDeps = if (aggregatedClient == false) {
+    let deps = if (aggregatedClient == false) {
       [
         "  \"@dagger.io/core\": \"" + coreSpec + "\"",
         "  \"@dagger.io/session\": \"" + facadePin("session") + "\"",
@@ -3291,10 +3286,6 @@ type TypescriptSdk {
     } else {
       ["  \"@dagger.io/dagger\": \"file:../dagger\""]
     }
-    let deps = runtimeDeps +
-      modules
-        .filter { sibling => sibling != name }
-        .map { sibling => "  \"@dagger.io/" + sibling + "\": \"file:../" + sibling + "\"" }
 
     # main/types beside exports for the same reason the core package carries
     # them: generation writes `moduleResolution` only into a tsconfig that has
@@ -3339,9 +3330,10 @@ type TypescriptSdk {
     if (targets.length == 0) {
       # Nothing rendered, so every owned file is stale.
       let cleared = prunedOwnedFiles(ws, dir, directory)
-      withScopeClientLinks(withoutLegacyScopeClients(prunedClientPackages(cleared, base, []), base), base, rt, [])
+      withScopeClientLinks(withoutLegacyScopeClients(prunedClientPackages(cleared, base, []), base), base, rt, [], "")
     } else {
-      let generated = clientDirectory(generateClientBindings(targets, scopeRepoURL(ws, base, targets), dir), clientCoreSpec(existingDir(ws, dir)))
+      let coreSpec = moduleCoreSpec(existingModuleConfig(ws, base), rt)
+      let generated = clientDirectory(generateClientBindings(targets, scopeRepoURL(ws, base, targets), dir), coreSpec)
       let modules = packagedClientNames(generated)
       # What earlier layouts left behind moves under clients/ with the
       # regeneration: packages directly in the scope (the marker scan) and the
@@ -3350,7 +3342,7 @@ type TypescriptSdk {
       let written = writeChanged(prunedOwnedFiles(migrated, dir, generated), dir, generated)
       # The scope's config is the link: it names its core and each client the
       # way the runtime resolves them, so the scope's own code imports them.
-      withScopeClientLinks(written, base, rt, modules)
+      withScopeClientLinks(written, base, rt, modules, coreSpec)
     }
   }
 
@@ -3368,8 +3360,8 @@ type TypescriptSdk {
   }
 
   """
-  Wire a client-only scope's config to its clients/dagger core and each
-  generated client, in the one file its runtime resolves through.
+  Wire a client-only scope's config to its library and each generated client,
+  in the one file its runtime resolves through.
 
   Deno resolves through its import map, not node_modules, so package.json is
   the wrong link for a Deno scope — and worse than useless: Deno reads a
@@ -3378,27 +3370,43 @@ type TypescriptSdk {
   its `deno check` asks for an @types/node nobody declared. A Deno scope is
   wired through deno.json alone, a node or bun scope through package.json alone.
   """
-  let withScopeClientLinks(ws: Workspace!, scope: String!, rt: Runtime!, modules: [String!]!): Workspace! {
+  let withScopeClientLinks(ws: Workspace!, scope: String!, rt: Runtime!, modules: [String!]!, coreSpec: String!): Workspace! {
     if (rt == Runtime.DENO) {
-      withScopeClientImports(ws, scope, modules)
+      withScopeClientImports(ws, scope, modules, coreSpec)
     } else {
-      withScopeClientDeps(ws, scope, modules)
+      withScopeClientDeps(ws, scope, modules, coreSpec)
     }
   }
 
   """
-  Wire a node or bun client-only scope's package.json to its clients/dagger
-  core and each generated client, all as file: dependencies — the link for the
-  runtimes that resolve a package through node_modules after an install.
-  Preserves the rest of the user's manifest; with no clients left, the SDK's
-  own deps are pruned instead. Never for a Deno scope, which resolves through
-  its import map: withScopeClientImports is its link.
+  The published layers a client-only scope declares when it has no facade:
+  core and session, which every generated client imports, and connect, whose
+  `connection` opens the session they run in. core at the scope's `coreSpec`,
+  the others at the facade's pins, as a module declares them. None when the
+  scope has the facade, which declares them itself.
   """
-  let withScopeClientDeps(ws: Workspace!, scope: String!, modules: [String!]!): Workspace! {
+  let clientLayers: [String!]! {
+    if (aggregatedClient) { [] } else { ["core", "session", "connect"] }
+  }
+
+  """
+  Wire a node or bun client-only scope's package.json to its library — the
+  clientLayers from npm, or clients/dagger — and each generated client as a
+  file: dependency: the link for the runtimes that resolve a package through
+  node_modules after an install. Preserves the rest of the user's manifest;
+  with no clients left, the SDK's file: deps are pruned instead, and the npm
+  ones stay, as config-updater keeps every registry dependency. Never for a
+  Deno scope, which resolves through its import map: withScopeClientImports is
+  its link.
+  """
+  let withScopeClientDeps(ws: Workspace!, scope: String!, modules: [String!]!, coreSpec: String!): Workspace! {
     let pkgPath = scopeFile(scope, "package.json")
     let existing = ws.directory("/", include: [pkgPath])
-    let core = if (modules.length == 0) { "-" } else { "./clients/dagger" }
-    let pairs = modules.map { name => name + "=./clients/" + name }
+    let core = if (modules.length == 0) { "-" } else { coreRelOrNone }
+    let layers = if (modules.length == 0) { [] } else {
+      clientLayers.map { layer => layer + "=version:" + (if (layer == "core") { coreSpec } else { facadePin(layer) }) }
+    }
+    let pairs = layers + modules.map { name => name + "=./clients/" + name }
 
     let updated = configUpdaterBuilder
       .withDirectory("/existing", if (existing.exists(scope)) { existing.directory(scope) } else { directory })
@@ -3410,19 +3418,22 @@ type TypescriptSdk {
   }
 
   """
-  Wire a Deno client-only scope's deno.json to its clients/dagger core and each
-  generated client, as import-map aliases, plus the unstable flags the library
-  needs under Deno: core.js imports node builtins bare, index.ts reaches
-  client.gen.ts through a .js specifier, and the provisioning path uses Node's
-  timers. The same flags a Deno module gets, so a Deno scope behaves the same
+  Wire a Deno client-only scope's deno.json to its library — the clientLayers
+  as npm: specifiers, or clients/dagger — and each generated client, as
+  import-map aliases, plus the unstable flags the library needs under Deno:
+  core.js imports node builtins bare, index.ts reaches client.gen.ts through a
+  .js specifier, and the provisioning path uses Node's timers. The same flags a Deno module gets, so a Deno scope behaves the same
   whichever kind it is. Preserves the rest of the user's config; with no
   clients left, the SDK's own aliases and flags are pruned instead — and a
   scope that never had a deno.json is not given one just to prune it.
   """
-  let withScopeClientImports(ws: Workspace!, scope: String!, modules: [String!]!): Workspace! {
+  let withScopeClientImports(ws: Workspace!, scope: String!, modules: [String!]!, coreSpec: String!): Workspace! {
     let cfgPath = scopeFile(scope, "deno.json")
     let existing = ws.directory("/", include: [cfgPath])
-    let core = if (modules.length == 0) { "-" } else { "./clients/dagger" }
+    let core = if (modules.length == 0) { "-" } else { coreRelOrNone }
+    let layers = if (modules.length == 0) { [] } else {
+      clientLayers.map { layer => layer + "=npm:@dagger.io/" + layer + "@" + (if (layer == "core") { coreSpec } else { facadePin(layer) }) }
+    }
 
     if (modules.length == 0 and existing.exists(cfgPath) == false) {
       ws
@@ -3430,7 +3441,7 @@ type TypescriptSdk {
       let updated = configUpdaterBuilder
         .withDirectory("/existing", if (existing.exists(scope)) { existing.directory(scope) } else { directory })
         .withDirectory("/out", directory)
-        .withExec(["config-updater", "deno-deps", "/existing/deno.json", "/out/deno.json", core, "clients/"] + modules)
+        .withExec(["config-updater", "deno-deps", "/existing/deno.json", "/out/deno.json", core, "clients/"] + layers + modules)
         .file("/out/deno.json")
 
       writeChanged(ws, scope, directory.withFile("deno.json", updated))
