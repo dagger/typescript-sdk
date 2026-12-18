@@ -156,18 +156,44 @@ what changes the generated core.
 
 A module that resolves the library from npm, the default, has no core copy of
 its own. It installs `@dagger.io/core`, and its process declares the release it
-installed, so that release decides the API the module gets. `module init` pins
-core at the release of the engine running it, as
+installed, so that release decides the API the module gets. The engine serves a
+module the API of the release it declares, however new the engine is. `module
+init` pins core at the release of the engine running it, as
 `>=1.0.0-beta.32 <1.0.0-beta.33` on a beta.32 engine (`~1.0.0-beta.32` under
-Deno). After an engine update, `dagger generate` moves a pin in that form up to
-the new release.
+Deno). From then on the pin is the module's own: `dagger generate` writes one
+only where there is none, so updating the engine leaves the committed manifest
+as it is.
 
-Both only use a release that has a core on registry.npmjs.org. dagger/dagger
-publishes one per release only as of `v1.0.0-beta.31`, and a dev engine reports
-the release it will become. Where there is none, or npm cannot be reached, init
-pins the SDK's own release and generate leaves the pin alone. Generate never
-moves a pin down, and it leaves any other form alone too, so a module that wants
-to hold its core writes the pin in its own form, such as `1.0.0-beta.31`.
+What stays is the manifest's range. Which release an install resolves inside it
+is up to the package manager. Under node and bun the range takes that release
+and its republishes. Under Deno it is `~`, because Deno's npm specifiers accept
+no `>=` form, and `~1.0.0-beta.32` also admits later betas. A fresh install can
+resolve one of them with no manifest edit, and the module then declares the
+newer release and gets its API. To hold one release under Deno, pin it exactly.
+
+A new pin only uses a release that has a core on registry.npmjs.org.
+dagger/dagger publishes one per release only as of `v1.0.0-beta.31`, and a dev
+engine reports the release it will become. Where there is none, or npm cannot be
+reached, init pins the SDK's own release.
+
+To take a newer core, change the pin where the module keeps it and run `dagger
+generate`:
+
+- Edit the `@dagger.io/core` entry to the release you want, in `package.json`
+  or under Deno in `deno.json`'s `imports`. Any form stays as written, so a
+  module that wants to hold its core writes `"@dagger.io/core": "1.0.0-beta.31"`
+  in `package.json`, and `"@dagger.io/core": "npm:@dagger.io/core@1.0.0-beta.31"`
+  in `deno.json`. Under Deno the value has to keep the `npm:@dagger.io/core@`
+  prefix: a value without it is not read as a pin, and generate pins the
+  running engine's release in its place.
+- Or delete the entry, and generate pins the running engine's release the way
+  init does.
+
+A `globalClient` module under node or bun leaves core to its facade, so its pin
+is the one in `clients/dagger/package.json`: edit or delete the entry there. A
+pin in the module's own `package.json` takes precedence, and the facade follows
+it, so when both name one, move the one in `package.json`. Deleting only that
+one leaves the facade's pin in place.
 
 The clients for other modules, the `<module>.gen.ts` files, still come from
 loading those modules on the running engine, which is the only way to get their
@@ -388,9 +414,11 @@ default, or against the vendored offline tree under `noRemoteCoreLib`.
 
 The installed `@dagger.io/core` decides the API a client gets, so the scope pins
 it the way a module does (see "The engine release a module targets"): the first
-generate takes the engine's release, and a later one moves the pin up after an
-engine update. The pin is in `clients/dagger/package.json`, and every client
-package declares the same one, so the scope installs a single core.
+generate takes the engine's release, and a later one keeps the pin until you
+move it. The pin is in `clients/dagger/package.json`, and every client package
+declares the same one, so the scope installs a single core. To take a newer
+core, edit that entry, or delete it to pin the running engine's release, and run
+`dagger generate`: the client packages follow.
 
 A Deno project — one with a `deno.json` — is wired through its import map
 instead: `@dagger.io/dagger` and each `@dagger.io/<module>` land in `deno.json`'s
