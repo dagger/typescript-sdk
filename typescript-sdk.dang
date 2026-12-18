@@ -215,32 +215,27 @@ type TypescriptSdk {
   }
 
   """
-  What a scope pins @dagger.io/core at, given the pin it already declares. With
-  none, the release of the engine generating it, or the bundle's where that
-  release has no core on npm. After that, the declared pin, except that one in
-  the form coreRange writes moves up to the engine's release once that release
-  is newer and has a core on npm.
+  What a scope pins @dagger.io/core at, given the pin it already declares. A pin
+  it declares stays as it is, in any form: its owner moves it, and generating on
+  a newer engine does not. With none, the release of the engine generating the
+  scope, or the bundle's where that release has no core on npm.
 
   The installed core picks the API a scope gets: a module's process declares
-  its release (dangCoreVersionMember), and a client's session announces it. So
-  a scope should get its engine's. A pin never moves down, so generating on an
-  older engine does not churn a manifest, and a pin in any other form is the
-  scope's own. A scope that carries the library installs no core, so it keeps
-  what it declares and asks npm nothing.
+  its release (dangCoreVersionMember), and a client's session announces it. The
+  engine serves that release's API to the scope however new the engine is, so
+  a scope pinned below its engine loses only what later releases added, while
+  its range lets the install pick a release inside it. Moving a pin with the
+  engine would instead rewrite a committed manifest at every engine release,
+  which fails the scope's staleness check although its owner changed nothing.
+  A scope that carries the library installs no core, so it keeps what it
+  declares and asks npm nothing.
   """
   let coreSpecFor(declared: String!, runtime: Runtime!): String! {
-    let pinned = if (runtime == Runtime.DENO) { declared.trimPrefix("~") } else { declared.trimPrefix(">=").split(" ").takeFirst(1).join("") }
-    let engine = releaseOf(version).trimPrefix("v")
-    if (registryLib == false) {
+    if (registryLib == false or declared != "") {
       declared
-    } else if (declared == "") {
-      coreRange(if (isCoreRelease(engine) and corePublished(engine)) { engine } else { bundleEngineVersion.trimPrefix("v") }, runtime)
-    } else if (isCoreRelease(pinned) == false or declared != coreRange(pinned, runtime)) {
-      declared
-    } else if (isCoreRelease(engine) and releaseRank(engine) > releaseRank(pinned) and corePublished(engine)) {
-      coreRange(engine, runtime)
     } else {
-      declared
+      let engine = releaseOf(version).trimPrefix("v")
+      coreRange(if (isCoreRelease(engine) and corePublished(engine)) { engine } else { bundleEngineVersion.trimPrefix("v") }, runtime)
     }
   }
 
@@ -261,25 +256,10 @@ type TypescriptSdk {
 
   """
   Whether `v` reads as a release @dagger.io/core is published at: `X.Y.Z`, a
-  beta of it, or a republish of a beta. The shapes releaseRank orders.
+  beta of it, or a republish of a beta.
   """
   let isCoreRelease(v: String!): Boolean! {
     v.containsMatch("^[0-9]+\\.[0-9]+\\.[0-9]+(-beta\\.[0-9]+(\\.[0-9]+)?)?$")
-  }
-
-  """
-  An integer that orders core releases as semver does: by `X.Y.Z`, then a beta
-  below the release it leads to, then by beta number and republish.
-  """
-  let releaseRank(release: String!): Int! {
-    let base = release.split("-").takeFirst(1).join("").split(".").reduce(0) { acc, n => acc * 1000 + (JSON.decode(n) :: Int!) }
-    let beta = release.split("-beta.").dropFirst(1).join("")
-    let pre = if (beta == "") {
-      99999999
-    } else {
-      (beta + ".0").split(".").takeFirst(2).reduce(0) { acc, n => acc * 10000 + (JSON.decode(n) :: Int!) }
-    }
-    base * 100000000 + pre
   }
 
   """
@@ -2496,9 +2476,12 @@ type TypescriptSdk {
       # Deno scope is stuck on the core that pins session exactly and ends up
       # with two copies of it. The cost is that `~1.0.0-beta.25` also admits
       # 1.0.0-beta.26, so a scope that reinstalls after a *newer* engine's core
-      # is published, without regenerating, can get bindings ahead of the API its
-      # manifest asks the engine to serve. `generate:up-to-date` is what catches
-      # a scope left stale that long.
+      # is published, without regenerating, installs a core past the release its
+      # manifest names, and its module process declares the installed release,
+      # so its API moves with the install. No check notices, since generate
+      # keeps the manifest's pin and the stale check finds nothing to change. A
+      # Deno scope that wants one release pins it exactly,
+      # `npm:@dagger.io/core@1.0.0-beta.32`.
       # On `registryLib`, not `aggregatedClient`: these have to be in the map
       # whenever the library comes from a registry, because *something* imports
       # them either way. Without a facade it is the module's own files; with one

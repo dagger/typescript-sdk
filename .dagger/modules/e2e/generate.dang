@@ -2518,32 +2518,31 @@ type GenerateChecks {
   }
 
   """
-  `dagger generate` moves a core pin the SDK wrote up to the engine's release,
-  and never down, in a module and in a client-only scope alike.
+  `dagger generate` leaves a core pin where its owner put it, in a module and in
+  a client-only scope alike, whatever the engine's release is.
 
-  The installed core picks the API a module or a client gets, and one pinned
-  below its engine's release was refused calls the engine has. Moving one down
-  instead would churn the manifest of every scope generated on an older engine
-  than its author's.
+  A pin that moved with the engine would rewrite a committed manifest at every
+  engine release, and the scope's staleness check would fail although its owner
+  changed nothing. The installed core still picks the API a scope gets, so the
+  owner moves the pin when they want a newer one.
+
+  The fixtures pin core far below the engine's release and above it, the release
+  its betas lead to, so the pin stays whichever way the engine's release
+  compares with it.
   """
   corePinCheck(ws: Workspace!): Void @check {
     let engine = engineRelease
-    let published = engineCorePublished
 
-    let behind = generatedCorePin(ws, "core-pin-behind", ">=1.0.0-beta.25 <1.0.0-beta.26")
-    if (published) {
-      Asserts.stringContains(behind, "\"@dagger.io/core\": \">=" + engine + " <", "a pin below the engine's release should move up to it. Got: " + behind)
-    } else {
-      Asserts.stringContains(behind, "\">=1.0.0-beta.25 <1.0.0-beta.26\"", "and stay where npm has no core at that release. Got: " + behind)
-    }
+    let behindPin = ">=1.0.0-beta.25 <1.0.0-beta.26"
+    let behind = generatedCorePin(ws, "core-pin-behind", behindPin)
+    Asserts.stringContains(behind, "\"@dagger.io/core\": \"" + behindPin + "\"", "a pin below the engine's release should stay. Got: " + behind)
 
-    # The release the engine's betas lead to sits above every one of them, which
-    # is the ordering a beta-only comparison gets wrong.
+    # The release the engine's betas lead to sits above every one of them.
     let release = engine.split("-").takeFirst(1).join("")
     let parts = release.split(".")
     let aheadPin = ">=" + release + " <" + parts.dropLast(1).join(".") + "." + toString((JSON.decode(parts.takeLast(1).join("")) :: Int!) + 1)
     let ahead = generatedCorePin(ws, "core-pin-ahead", aheadPin)
-    Asserts.stringContains(ahead, "\"" + aheadPin + "\"", "a pin above the engine's release should stay. Got: " + ahead)
+    Asserts.stringContains(ahead, "\"@dagger.io/core\": \"" + aheadPin + "\"", "a pin above the engine's release should stay. Got: " + ahead)
 
     # A client-only scope has no manifest of its own to pin core in: its facade,
     # clients/dagger, carries the pin, and each client package declares the same
@@ -2551,7 +2550,7 @@ type GenerateChecks {
     let scope = fixtures.out + "/core-pin-client"
     let seeded = ws.withNewFile(
       "/" + scope + "/clients/dagger/package.json",
-      "{\n  \"dependencies\": {\n    \"@dagger.io/core\": \">=1.0.0-beta.25 <1.0.0-beta.26\"\n  }\n}\n",
+      "{\n  \"dependencies\": {\n    \"@dagger.io/core\": \"" + behindPin + "\"\n  }\n}\n",
     )
     let clientScope = Gen.scope(
       seeded, scope, "",
@@ -2559,10 +2558,9 @@ type GenerateChecks {
       legacyRuntime: false, noRemoteCoreLib: false,
     )
     let clients = seeded.withChanges(clientScope).directory("/" + scope + "/clients")
-    let clientWant = if (published) { "\"@dagger.io/core\": \">=" + engine + " <" } else { "\">=1.0.0-beta.25 <1.0.0-beta.26\"" }
     ["dagger", "client-app"].each { name =>
       let manifest = clients.file(name + "/package.json").contents
-      Asserts.stringContains(manifest, clientWant, "a client scope's clients/" + name + " should pin core as a module does. Got: " + manifest)
+      Asserts.stringContains(manifest, "\"@dagger.io/core\": \"" + behindPin + "\"", "a client scope's clients/" + name + " should keep the pin. Got: " + manifest)
     }
 
     null
