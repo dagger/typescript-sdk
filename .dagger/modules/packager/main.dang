@@ -30,9 +30,19 @@ type Packager {
   exactly what a library binds. Rendering the bindings from the resulting JSON
   runs nested too: the engine styles the enum keys they generate
   (formatIdentifiers).
+
+  Both run in the view of the release the bindings are paired with, core's
+  ENGINE_VERSION, rather than the engine's own. An engine built from main after
+  a release reports the next one and serves the fields gated to it.
   """
   libraryBindings(ws: Workspace!): Changeset! @generate {
+    let declared = ws.file("/" + libraryPath + "/" + bindingsPath + "/engineVersion.ts").contents.split("ENGINE_VERSION = \"")[1] ?? ""
+    let paired = declared.split("\"")[0] ?? ""
+    if (paired == "") {
+      raise bindingsPath + "/engineVersion.ts declares no ENGINE_VERSION"
+    }
     let bindings = codegen(ws)
+      .withEnvVariable("DAGGER_CLIENT_VERSION", paired)
       .withExec(["codegen", "introspect", "--output", "/schema.json"], experimentalPrivilegedNesting: true)
       .withExec(["codegen", "library", "--introspection-json-path", "/schema.json", "--output", "/out"], experimentalPrivilegedNesting: true)
       .directory("/out")

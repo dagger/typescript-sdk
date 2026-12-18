@@ -7,4 +7,4 @@ engineVersion = "v1.0.0-0"
 [[dependencies]]
   name = "engine-dev"
   source = "github.com/dagger/dagger/.dagger/modules/engine-dev@main"
-  pin = "856a3dac239a2d5a8b0cd3ad7e26a1c11dd8abb8"
+  pin = "5029f77a415816d01ae0c58fa6d70403ff884145"
