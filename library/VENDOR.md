@@ -26,7 +26,7 @@ committed `bundle/`, and the Go generator all move together or not at all.
 
 ## The target release has moved ahead of the tag
 
-`typescript-sdk.dang`'s `bundleEngineVersion` is `v1.0.0-beta.28`, and the tag
+`typescript-sdk.dang`'s `bundleEngineVersion` is `v1.0.0-beta.33`, and the tag
 above is still beta.11. That is a deliberate separation of two facts the rule
 above had treated as one: where the sources were copied *from*, and which engine
 release the bundle is paired *with*.
@@ -37,10 +37,10 @@ The pairing first moved to beta.15, because a module now generates an
 check suite runs in — `engine-e2e`'s `engine-dev` pin — which went to the
 oldest release carrying `dagger check --parallel` (dagger/dagger#14459), the
 only way to stop ~70 nested checks starting at once. beta.17, beta.18, beta.20,
-beta.23, beta.24, beta.25 and now beta.28 each moved for the same plain reason: that was
+beta.23, beta.24, beta.25, beta.28 and now beta.33 each moved for the same plain reason: that was
 the current release, and a pairing one release behind puts
 `packager:library-bindings/stale` red on whatever engine people actually run.
-beta.19, beta.21, beta.22, beta.26 and beta.27 were never paired with; the current release
+beta.19, beta.21, beta.22, beta.26, beta.27 and beta.29 to beta.32 were never paired with; the current release
 supersedes them and each step is taken in one go.
 
 Those two are not free to move apart: `packager:library-bindings/stale`
@@ -56,12 +56,12 @@ beta.18, the release actually superseded, not against beta.17.
 The sources did not move either time, because nothing required them to:
 
 - `src/core/client.gen.ts` is regenerated here, not vendored, and
-  `packager:library-bindings/stale` is green inside a beta.28 engine — so the
-  bindings half of the pairing is already beta.28's.
+  `packager:library-bindings/stale` is green inside the pinned engine, in
+  beta.33's view — so the bindings half of the pairing is already beta.33's.
 - `runtimes:{node,bun,deno}-runs-check` load and run modules built from the
   committed `bundle/` in that same engine.
 
-So this is vendoring lag, not a broken pairing: upstream's beta.12–beta.28
+So this is vendoring lag, not a broken pairing: upstream's beta.12–beta.33
 changes to the runtime sources (introspector, decorators, registry,
 `compute_query`) are improvements
 this repo has not taken, and several of those files carry local work that a
@@ -166,6 +166,43 @@ read-only, with `withoutMount` to remove it. No signature, symbol or enum value
 moves, and `SDKHelpers` still holds, so beta.26's hard switch is not re-crossed
 here. beta.27 was never paired with: it released before the core package landed,
 so nothing was ever published against it.
+
+beta.28 → beta.33 is the largest step so far: `src/core/client.gen.ts` moves
++2292/−944 and the export set grows from 400 to 420. Removed are
+`Service.endpoint()` with its `ServiceEndpointOpts`, replaced by
+`endpointByPort()`, `endpointByName()` and `endpointByPath()`, which return the
+new `ServiceEndpoint`; `Artifacts.pathDefinitions()`,
+`Artifacts.dimensionItems()` and the `ArtifactPath` they returned, replaced by
+`Artifacts.matrices()`; and `LLM.withoutDefaultSystemPrompt()`. The additions
+include sockets (`Client.socketListener()`, `SocketListener`, `SocketServer`,
+`Container.asStdioServer()`), `Host.tunnel()` returning a `HostTunnel`, the
+credential providers `GitHTTPAuthProvider` and `ContainerRegistryAuthProvider`,
+`Client.prompt()` and the `ForwardLevel` enum. The regenerated file is byte for
+byte the `packages/core/client.gen.ts` that dagger/dagger publishes as
+`@dagger.io/core@1.0.0-beta.33`. The rebuilt bundle grows: core.js +12.2 KB,
+core.d.ts +31.1 KB, introspector.js +11.0 KB.
+
+The engine only drops `Service.endpoint` and `LLM.withoutDefaultSystemPrompt`
+from views before beta.33's. A module that declares an earlier release keeps
+them. Regenerated against this bundle, a module that calls one no longer
+compiles. dagger/dagger's changelog says the Artifacts change reaches clients
+requesting beta.31 or beta.32 too.
+
+The `engine-dev` pin is not the beta.33 tag. A fresh build of the tag installs
+the latest TypeScript for dagger/dagger's own SDK, and 7.1.2 breaks its
+declaration bundle. So the pin is the merge of dagger/dagger#15587, which fixes
+that. That build reports v1.0.0-beta.34 and serves one field gated to beta.34's
+view, `AgentMessage.edit`. So `library-bindings` now introspects in the view of
+core's `ENGINE_VERSION`, by setting `DAGGER_CLIENT_VERSION` on its execs,
+instead of the engine's own. On an engine at the paired release that changes
+nothing.
+
+The bindings do not bring beta.33's new hand-written core. Upstream's
+`packages/core` now exports `socket`, `gitHTTPAuth` and `registryAuth`, built on
+`reverse.ts`, `streams.ts` and `stream.gen.ts`, with three more dependencies:
+`@grpc/grpc-js`, `@grpc/proto-loader` and `@opentelemetry/api`. The published
+`@dagger.io/core@1.0.0-beta.33` carries them, so a registry scope pinned to it
+has them. `src/core` here does not, and neither does `bundle/core.js`.
 
 ## What was left behind
 

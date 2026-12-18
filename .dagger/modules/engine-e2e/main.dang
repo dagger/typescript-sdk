@@ -12,11 +12,18 @@ type EngineE2e {
   generated-file check went red again as soon as anyone merged upstream. Bump it
   with `dagger module update engine-dev`, deliberately.
 
-  It is pinned at a release tag's commit, not an arbitrary main revision, and
-  the release has to be `typescriptSdk.bundleEngineVersion`: the suite this
-  engine runs includes `packager:library-bindings/stale`, which regenerates the
-  library's bindings from this engine's core schema and compares them with the
-  committed file. Moving one without the other turns that check red.
+  It is pinned at a commit that builds `typescriptSdk.bundleEngineVersion`: the
+  suite this engine runs includes `packager:library-bindings/stale`, which
+  regenerates the library's bindings from this engine's core schema and
+  compares them with the committed file. Moving one without the other turns
+  that check red.
+
+  That is the release's tag commit when the tag still builds. v1.0.0-beta.33's
+  does not: a fresh build installs the latest TypeScript, and 7.1.2 breaks its
+  declaration bundle. So the pin is the merge of dagger/dagger#15587, the main
+  commit with the fix. That build reports v1.0.0-beta.34 and serves one field
+  gated to it, which the bindings do not see because they are introspected in
+  the paired release's view.
   """
   let engineCommit(ws: Workspace!): String! {
     let dependency = ws.moduleSource("/.dagger/modules/engine-e2e").dependencies.{{moduleName, pin}}

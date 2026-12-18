@@ -54873,7 +54873,7 @@ async function withSession(fct, cfg = {}) {
   }
 }
 // src/core/dist/engineVersion.js
-var ENGINE_VERSION = "v1.0.0-beta.28";
+var ENGINE_VERSION = "v1.0.0-beta.33";
 // src/core/dist/client.gen.js
 var AcronymStyle;
 (function(AcronymStyle2) {
@@ -54979,6 +54979,7 @@ var ArtifactDimensionKind;
 (function(ArtifactDimensionKind2) {
   ArtifactDimensionKind2["Collection"] = "COLLECTION";
   ArtifactDimensionKind2["Module"] = "MODULE";
+  ArtifactDimensionKind2["Name"] = "NAME";
   ArtifactDimensionKind2["Type"] = "TYPE";
 })(ArtifactDimensionKind || (ArtifactDimensionKind = {}));
 function ArtifactDimensionKindValueToName(value) {
@@ -54987,6 +54988,8 @@ function ArtifactDimensionKindValueToName(value) {
       return "COLLECTION";
     case ArtifactDimensionKind.Module:
       return "MODULE";
+    case ArtifactDimensionKind.Name:
+      return "NAME";
     case ArtifactDimensionKind.Type:
       return "TYPE";
     default:
@@ -54999,6 +55002,8 @@ function ArtifactDimensionKindNameToValue(name) {
       return ArtifactDimensionKind.Collection;
     case "MODULE":
       return ArtifactDimensionKind.Module;
+    case "NAME":
+      return ArtifactDimensionKind.Name;
     case "TYPE":
       return ArtifactDimensionKind.Type;
     default:
@@ -55244,6 +55249,41 @@ function FileTypeNameToValue(name) {
       return FileType.Symlink;
     case "UNKNOWN":
       return FileType.Unknown;
+    default:
+      return name;
+  }
+}
+var ForwardLevel;
+(function(ForwardLevel2) {
+  ForwardLevel2["AnyProtocol"] = "ANY_PROTOCOL";
+  ForwardLevel2["IP"] = "IP";
+  ForwardLevel2["TCPAnyPort"] = "TCP_ANY_PORT";
+  ForwardLevel2["TCPSamePort"] = "TCP_SAME_PORT";
+})(ForwardLevel || (ForwardLevel = {}));
+function ForwardLevelValueToName(value) {
+  switch (value) {
+    case ForwardLevel.AnyProtocol:
+      return "ANY_PROTOCOL";
+    case ForwardLevel.IP:
+      return "IP";
+    case ForwardLevel.TCPAnyPort:
+      return "TCP_ANY_PORT";
+    case ForwardLevel.TCPSamePort:
+      return "TCP_SAME_PORT";
+    default:
+      return value;
+  }
+}
+function ForwardLevelNameToValue(name) {
+  switch (name) {
+    case "ANY_PROTOCOL":
+      return ForwardLevel.AnyProtocol;
+    case "IP":
+      return ForwardLevel.IP;
+    case "TCP_ANY_PORT":
+      return ForwardLevel.TCPAnyPort;
+    case "TCP_SAME_PORT":
+      return ForwardLevel.TCPSamePort;
     default:
       return name;
   }
@@ -55888,6 +55928,7 @@ class Agent extends BaseClient {
   _id = undefined;
   _error = undefined;
   _handle = undefined;
+  _lastReply = undefined;
   _name = undefined;
   _notify = undefined;
   _pause = undefined;
@@ -55896,12 +55937,14 @@ class Agent extends BaseClient {
   _send = undefined;
   _state = undefined;
   _stop = undefined;
+  _transcript = undefined;
   _wait = undefined;
-  constructor(ctx, _id, _error, _handle, _name, _notify, _pause, _reseed, _resume, _send, _state, _stop, _wait) {
+  constructor(ctx, _id, _error, _handle, _lastReply, _name, _notify, _pause, _reseed, _resume, _send, _state, _stop, _transcript, _wait) {
     super(ctx);
     this._id = _id;
     this._error = _error;
     this._handle = _handle;
+    this._lastReply = _lastReply;
     this._name = _name;
     this._notify = _notify;
     this._pause = _pause;
@@ -55910,6 +55953,7 @@ class Agent extends BaseClient {
     this._send = _send;
     this._state = _state;
     this._stop = _stop;
+    this._transcript = _transcript;
     this._wait = _wait;
   }
   id = async () => {
@@ -55936,9 +55980,22 @@ class Agent extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
+  lastReply = async () => {
+    if (this._lastReply) {
+      return this._lastReply;
+    }
+    const ctx = this._ctx.select("lastReply");
+    const response = await ctx.execute();
+    return response;
+  };
   message = (ref) => {
     const ctx = this._ctx.select("message", { ref });
     return new AgentMessage(ctx);
+  };
+  messages = async () => {
+    const ctx = this._ctx.select("messages").select("id");
+    const response = await ctx.execute();
+    return response.map((r2) => new LLMMessage(ctx.copy().selectNode(r2.id, "LLMMessage")));
   };
   name = async () => {
     if (this._name) {
@@ -56002,6 +56059,18 @@ class Agent extends BaseClient {
     const response = await ctx.execute();
     return new Agent(ctx.copy().selectNode(response, "Agent"));
   };
+  tokenUsage = () => {
+    const ctx = this._ctx.select("tokenUsage");
+    return new LLMTokenUsage(ctx);
+  };
+  transcript = async () => {
+    if (this._transcript) {
+      return this._transcript;
+    }
+    const ctx = this._ctx.select("transcript");
+    const response = await ctx.execute();
+    return response;
+  };
   wait = async () => {
     const ctx = this._ctx.select("wait");
     const response = await ctx.execute();
@@ -56060,13 +56129,15 @@ class Artifact extends BaseClient {
   _description = undefined;
   _loadError = undefined;
   _moduleName = undefined;
+  _typeName = undefined;
   _uri = undefined;
-  constructor(ctx, _id, _description, _loadError, _moduleName, _uri) {
+  constructor(ctx, _id, _description, _loadError, _moduleName, _typeName, _uri) {
     super(ctx);
     this._id = _id;
     this._description = _description;
     this._loadError = _loadError;
     this._moduleName = _moduleName;
+    this._typeName = _typeName;
     this._uri = _uri;
   }
   id = async () => {
@@ -56118,6 +56189,14 @@ class Artifact extends BaseClient {
   };
   path = async () => {
     const ctx = this._ctx.select("path");
+    const response = await ctx.execute();
+    return response;
+  };
+  typeName = async () => {
+    if (this._typeName) {
+      return this._typeName;
+    }
+    const ctx = this._ctx.select("typeName");
     const response = await ctx.execute();
     return response;
   };
@@ -56275,25 +56354,31 @@ class ArtifactDimensionKey extends BaseClient {
   };
 }
 
-class ArtifactPath extends BaseClient {
+class ArtifactMatrix extends BaseClient {
   _id = undefined;
+  _count = undefined;
   _description = undefined;
-  _loadError = undefined;
-  _moduleName = undefined;
-  _uri = undefined;
-  constructor(ctx, _id, _description, _loadError, _moduleName, _uri) {
+  _name = undefined;
+  constructor(ctx, _id, _count, _description, _name) {
     super(ctx);
     this._id = _id;
+    this._count = _count;
     this._description = _description;
-    this._loadError = _loadError;
-    this._moduleName = _moduleName;
-    this._uri = _uri;
+    this._name = _name;
   }
   id = async () => {
     if (this._id) {
       return this._id;
     }
     const ctx = this._ctx.select("id");
+    const response = await ctx.execute();
+    return response;
+  };
+  count = async () => {
+    if (this._count) {
+      return this._count;
+    }
+    const ctx = this._ctx.select("count");
     const response = await ctx.execute();
     return response;
   };
@@ -56310,27 +56395,11 @@ class ArtifactPath extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  loadError = async () => {
-    if (this._loadError) {
-      return this._loadError;
+  name = async () => {
+    if (this._name) {
+      return this._name;
     }
-    const ctx = this._ctx.select("loadError");
-    const response = await ctx.execute();
-    return response;
-  };
-  moduleName = async () => {
-    if (this._moduleName) {
-      return this._moduleName;
-    }
-    const ctx = this._ctx.select("moduleName");
-    const response = await ctx.execute();
-    return response;
-  };
-  uri = async () => {
-    if (this._uri) {
-      return this._uri;
-    }
-    const ctx = this._ctx.select("uri");
+    const ctx = this._ctx.select("name");
     const response = await ctx.execute();
     return response;
   };
@@ -56382,18 +56451,13 @@ class Artifacts extends BaseClient {
     const response = await ctx.execute();
     return response.map((r2) => new ArtifactDimension(ctx.copy().selectNode(r2.id, "ArtifactDimension")));
   };
-  dimensionItems = async (dimension) => {
-    const ctx = this._ctx.select("dimensionItems", { dimension }).select("id");
-    const response = await ctx.execute();
-    return response.map((r2) => new Artifact(ctx.copy().selectNode(r2.id, "Artifact")));
-  };
   dimensionKeys = async (dimension) => {
     const ctx = this._ctx.select("dimensionKeys", { dimension });
     const response = await ctx.execute();
     return response;
   };
-  dimensions = async () => {
-    const ctx = this._ctx.select("dimensions");
+  dimensions = async (opts) => {
+    const ctx = this._ctx.select("dimensions", { ...opts });
     const response = await ctx.execute();
     return response;
   };
@@ -56401,8 +56465,8 @@ class Artifacts extends BaseClient {
     const ctx = this._ctx.select("filterDimensionKeys", { dimension, keys });
     return new Artifacts(ctx);
   };
-  filterDimensions = (dimensions) => {
-    const ctx = this._ctx.select("filterDimensions", { dimensions });
+  filterDimensions = (dimensions, opts) => {
+    const ctx = this._ctx.select("filterDimensions", { dimensions, ...opts });
     return new Artifacts(ctx);
   };
   filterDirectives = (directives, opts) => {
@@ -56438,6 +56502,11 @@ class Artifacts extends BaseClient {
     const response = await ctx.execute();
     return response.map((r2) => new Artifact(ctx.copy().selectNode(r2.id, "Artifact")));
   };
+  matrices = async () => {
+    const ctx = this._ctx.select("matrices").select("id");
+    const response = await ctx.execute();
+    return response.map((r2) => new ArtifactMatrix(ctx.copy().selectNode(r2.id, "ArtifactMatrix")));
+  };
   modules = async () => {
     const ctx = this._ctx.select("modules").select("id");
     const response = await ctx.execute();
@@ -56446,11 +56515,6 @@ class Artifacts extends BaseClient {
   one = () => {
     const ctx = this._ctx.select("one");
     return new Artifact(ctx);
-  };
-  pathDefinitions = async (opts) => {
-    const ctx = this._ctx.select("pathDefinitions", { ...opts }).select("id");
-    const response = await ctx.execute();
-    return response.map((r2) => new ArtifactPath(ctx.copy().selectNode(r2.id, "ArtifactPath")));
   };
   types = async () => {
     const ctx = this._ctx.select("types").select("id");
@@ -56847,6 +56911,10 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("asService", { ...opts });
     return new Service(ctx);
   };
+  asStdioServer = (opts) => {
+    const ctx = this._ctx.select("asStdioServer", { ...opts });
+    return new ServiceEndpoint(ctx);
+  };
   asTarball = (opts) => {
     const metadata = {
       forcedCompression: { is_enum: true, value_to_name: ImageLayerCompressionValueToName },
@@ -57137,6 +57205,10 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withExposedPort", { port, ...opts, __metadata: metadata });
     return new Container(ctx);
   };
+  withExposedUnixSocket = (path8) => {
+    const ctx = this._ctx.select("withExposedUnixSocket", { path: path8 });
+    return new Container(ctx);
+  };
   withFile = (path8, source, opts) => {
     const ctx = this._ctx.select("withFile", { path: path8, source, ...opts });
     return new Container(ctx);
@@ -57208,6 +57280,10 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withServiceBinding", { alias, service });
     return new Container(ctx);
   };
+  withServiceEndpointVariable = (name, alias, endpoint, opts) => {
+    const ctx = this._ctx.select("withServiceEndpointVariable", { name, alias, endpoint, ...opts });
+    return new Container(ctx);
+  };
   withShell = (interactive, opts) => {
     const ctx = this._ctx.select("withShell", { interactive, ...opts });
     return new Container(ctx);
@@ -57263,6 +57339,10 @@ class Container extends BaseClient {
     const ctx = this._ctx.select("withoutExposedPort", { port, ...opts, __metadata: metadata });
     return new Container(ctx);
   };
+  withoutExposedUnixSocket = (path8) => {
+    const ctx = this._ctx.select("withoutExposedUnixSocket", { path: path8 });
+    return new Container(ctx);
+  };
   withoutFile = (path8, opts) => {
     const ctx = this._ctx.select("withoutFile", { path: path8, ...opts });
     return new Container(ctx);
@@ -57316,6 +57396,22 @@ class Container extends BaseClient {
   };
 }
 
+class ContainerRegistryAuthProvider extends BaseClient {
+  _id = undefined;
+  constructor(ctx, _id) {
+    super(ctx);
+    this._id = _id;
+  }
+  id = async () => {
+    if (this._id) {
+      return this._id;
+    }
+    const ctx = this._ctx.select("id");
+    const response = await ctx.execute();
+    return response;
+  };
+}
+
 class CurrentModule extends BaseClient {
   _id = undefined;
   _name = undefined;
@@ -57346,6 +57442,14 @@ class CurrentModule extends BaseClient {
   generatedContextDirectory = () => {
     const ctx = this._ctx.select("generatedContextDirectory");
     return new Directory(ctx);
+  };
+  gitRef = async () => {
+    const ctx = this._ctx.select("gitRef").select("id");
+    const response = await ctx.execute();
+    if (response === null) {
+      return null;
+    }
+    return new GitRef(ctx.copy().selectNode(response, "GitRef"));
   };
   name = async () => {
     if (this._name) {
@@ -59094,6 +59198,22 @@ class GitCommit extends BaseClient {
   };
 }
 
+class GitHTTPAuthProvider extends BaseClient {
+  _id = undefined;
+  constructor(ctx, _id) {
+    super(ctx);
+    this._id = _id;
+  }
+  id = async () => {
+    if (this._id) {
+      return this._id;
+    }
+    const ctx = this._ctx.select("id");
+    const response = await ctx.execute();
+    return response;
+  };
+}
+
 class GitPushResult extends BaseClient {
   _id = undefined;
   _disposition = undefined;
@@ -59525,11 +59645,53 @@ class Host extends BaseClient {
   };
   tunnel = (service, opts) => {
     const ctx = this._ctx.select("tunnel", { service, ...opts });
-    return new Service(ctx);
+    return new HostTunnel(ctx);
   };
   unixSocket = (path8) => {
     const ctx = this._ctx.select("unixSocket", { path: path8 });
     return new Socket(ctx);
+  };
+}
+
+class HostTunnel extends BaseClient {
+  _id = undefined;
+  _address = undefined;
+  _start = undefined;
+  _stop = undefined;
+  constructor(ctx, _id, _address, _start, _stop) {
+    super(ctx);
+    this._id = _id;
+    this._address = _address;
+    this._start = _start;
+    this._stop = _stop;
+  }
+  id = async () => {
+    if (this._id) {
+      return this._id;
+    }
+    const ctx = this._ctx.select("id");
+    const response = await ctx.execute();
+    return response;
+  };
+  address = async (endpoint) => {
+    if (this._address) {
+      return this._address;
+    }
+    const ctx = this._ctx.select("address", { endpoint });
+    const response = await ctx.execute();
+    return response;
+  };
+  start = async () => {
+    const ctx = this._ctx.select("start");
+    const response = await ctx.execute();
+    return new HostTunnel(ctx.copy().selectNode(response, "HostTunnel"));
+  };
+  stop = async () => {
+    if (this._stop) {
+      return;
+    }
+    const ctx = this._ctx.select("stop");
+    await ctx.execute();
   };
 }
 
@@ -60033,10 +60195,6 @@ class LLM extends BaseClient {
   };
   withWorkspace = (workspace) => {
     const ctx = this._ctx.select("withWorkspace", { workspace });
-    return new LLM(ctx);
-  };
-  withoutDefaultSystemPrompt = () => {
-    const ctx = this._ctx.select("withoutDefaultSystemPrompt");
     return new LLM(ctx);
   };
   withoutMessageHistory = () => {
@@ -61295,20 +61453,119 @@ class Port extends BaseClient {
   };
 }
 
+class Prompt extends BaseClient {
+  _id = undefined;
+  _boolean = undefined;
+  _string = undefined;
+  constructor(ctx, _id, _boolean, _string) {
+    super(ctx);
+    this._id = _id;
+    this._boolean = _boolean;
+    this._string = _string;
+  }
+  id = async () => {
+    if (this._id) {
+      return this._id;
+    }
+    const ctx = this._ctx.select("id");
+    const response = await ctx.execute();
+    return response;
+  };
+  boolean_ = async (opts) => {
+    if (this._boolean) {
+      return this._boolean;
+    }
+    const ctx = this._ctx.select("boolean", { ...opts });
+    const response = await ctx.execute();
+    return response;
+  };
+  choice = (opts) => {
+    const ctx = this._ctx.select("choice", { ...opts });
+    return new PromptAnswer(ctx);
+  };
+  secret = (opts) => {
+    const ctx = this._ctx.select("secret", { ...opts });
+    return new Secret(ctx);
+  };
+  string_ = async (opts) => {
+    if (this._string) {
+      return this._string;
+    }
+    const ctx = this._ctx.select("string", { ...opts });
+    const response = await ctx.execute();
+    return response;
+  };
+  withChoice = (id, label, opts) => {
+    const ctx = this._ctx.select("withChoice", { id, label, ...opts });
+    return new Prompt(ctx);
+  };
+  with = (arg) => {
+    return arg(this);
+  };
+}
+
+class PromptAnswer extends BaseClient {
+  _id = undefined;
+  _choice = undefined;
+  _notes = undefined;
+  _other = undefined;
+  constructor(ctx, _id, _choice, _notes, _other) {
+    super(ctx);
+    this._id = _id;
+    this._choice = _choice;
+    this._notes = _notes;
+    this._other = _other;
+  }
+  id = async () => {
+    if (this._id) {
+      return this._id;
+    }
+    const ctx = this._ctx.select("id");
+    const response = await ctx.execute();
+    return response;
+  };
+  choice = async () => {
+    if (this._choice) {
+      return this._choice;
+    }
+    const ctx = this._ctx.select("choice");
+    const response = await ctx.execute();
+    return response;
+  };
+  notes = async () => {
+    if (this._notes) {
+      return this._notes;
+    }
+    const ctx = this._ctx.select("notes");
+    const response = await ctx.execute();
+    return response;
+  };
+  other = async () => {
+    if (this._other) {
+      return this._other;
+    }
+    const ctx = this._ctx.select("other");
+    const response = await ctx.execute();
+    return response;
+  };
+}
+
 class Client extends BaseClient {
   _id = undefined;
   _currentTimestamp = undefined;
   _defaultPlatform = undefined;
   _serveModule = undefined;
   _setSessionTitle = undefined;
+  _socketListener = undefined;
   _version = undefined;
-  constructor(ctx, _id, _currentTimestamp, _defaultPlatform, _serveModule, _setSessionTitle, _version) {
+  constructor(ctx, _id, _currentTimestamp, _defaultPlatform, _serveModule, _setSessionTitle, _socketListener, _version) {
     super(ctx);
     this._id = _id;
     this._currentTimestamp = _currentTimestamp;
     this._defaultPlatform = _defaultPlatform;
     this._serveModule = _serveModule;
     this._setSessionTitle = _setSessionTitle;
+    this._socketListener = _socketListener;
     this._version = _version;
   }
   getGQLClient() {
@@ -61322,6 +61579,10 @@ class Client extends BaseClient {
   address = (value) => {
     const ctx = this._ctx.select("address", { value });
     return new Address(ctx);
+  };
+  agent = (handle) => {
+    const ctx = this._ctx.select("agent", { handle });
+    return new Agent(ctx);
   };
   blob = (name, contents, opts) => {
     const ctx = this._ctx.select("blob", { name, contents, ...opts });
@@ -61345,6 +61606,10 @@ class Client extends BaseClient {
   container = (opts) => {
     const ctx = this._ctx.select("container", { ...opts });
     return new Container(ctx);
+  };
+  containerRegistryAuthProvider = (socket) => {
+    const ctx = this._ctx.select("containerRegistryAuthProvider", { socket });
+    return new ContainerRegistryAuthProvider(ctx);
   };
   currentFunctionCall = () => {
     const ctx = this._ctx.select("currentFunctionCall");
@@ -61413,6 +61678,10 @@ class Client extends BaseClient {
     const ctx = this._ctx.select("git", { url, ...opts });
     return new GitRepository(ctx);
   };
+  gitHttpAuthProvider = (socket) => {
+    const ctx = this._ctx.select("gitHttpAuthProvider", { socket });
+    return new GitHTTPAuthProvider(ctx);
+  };
   host = () => {
     const ctx = this._ctx.select("host");
     return new Host(ctx);
@@ -61456,6 +61725,10 @@ class Client extends BaseClient {
     }
     return new _NodeClient(ctx.copy().selectNode(response, "Node"));
   };
+  prompt = (message, opts) => {
+    const ctx = this._ctx.select("prompt", { message, ...opts });
+    return new Prompt(ctx);
+  };
   schema = (json) => {
     const ctx = this._ctx.select("schema", { json });
     return new Schema(ctx);
@@ -61468,6 +61741,10 @@ class Client extends BaseClient {
     const ctx = this._ctx.select("serveModule", { address, ...opts });
     await ctx.execute();
   };
+  service = () => {
+    const ctx = this._ctx.select("service");
+    return new Service(ctx);
+  };
   setSecret = (name, plaintext) => {
     const ctx = this._ctx.select("setSecret", { name, plaintext });
     return new Secret(ctx);
@@ -61475,6 +61752,11 @@ class Client extends BaseClient {
   setSessionTitle = async (title) => {
     const ctx = this._ctx.select("setSessionTitle", { title });
     await ctx.execute();
+  };
+  socketListener = async () => {
+    const ctx = this._ctx.select("socketListener");
+    const response = await ctx.execute();
+    return new SocketListener(ctx.copy().selectNode(response, "SocketListener"));
   };
   sourceMap = (filename, line, column) => {
     const ctx = this._ctx.select("sourceMap", { filename, line, column });
@@ -61781,16 +62063,14 @@ class Secret extends BaseClient {
 
 class Service extends BaseClient {
   _id = undefined;
-  _endpoint = undefined;
   _hostname = undefined;
   _start = undefined;
   _stop = undefined;
   _sync = undefined;
   _up = undefined;
-  constructor(ctx, _id, _endpoint, _hostname, _start, _stop, _sync, _up) {
+  constructor(ctx, _id, _hostname, _start, _stop, _sync, _up) {
     super(ctx);
     this._id = _id;
-    this._endpoint = _endpoint;
     this._hostname = _hostname;
     this._start = _start;
     this._stop = _stop;
@@ -61805,11 +62085,20 @@ class Service extends BaseClient {
     const response = await ctx.execute();
     return response;
   };
-  endpoint = async (opts) => {
-    if (this._endpoint) {
-      return this._endpoint;
-    }
-    const ctx = this._ctx.select("endpoint", { ...opts });
+  endpointByName = (name) => {
+    const ctx = this._ctx.select("endpointByName", { name });
+    return new ServiceEndpoint(ctx);
+  };
+  endpointByPath = (path8) => {
+    const ctx = this._ctx.select("endpointByPath", { path: path8 });
+    return new ServiceEndpoint(ctx);
+  };
+  endpointByPort = (port) => {
+    const ctx = this._ctx.select("endpointByPort", { port });
+    return new ServiceEndpoint(ctx);
+  };
+  endpoints = async () => {
+    const ctx = this._ctx.select("endpoints");
     const response = await ctx.execute();
     return response;
   };
@@ -61852,9 +62141,115 @@ class Service extends BaseClient {
     const ctx = this._ctx.select("up", { ...opts });
     await ctx.execute();
   };
+  withEndpoint = (name, endpoint) => {
+    const ctx = this._ctx.select("withEndpoint", { name, endpoint });
+    return new Service(ctx);
+  };
+  withEndpointName = (oldName, newName) => {
+    const ctx = this._ctx.select("withEndpointName", { oldName, newName });
+    return new Service(ctx);
+  };
   withHostname = (hostname) => {
     const ctx = this._ctx.select("withHostname", { hostname });
     return new Service(ctx);
+  };
+  withTcpPort = (name, port) => {
+    const ctx = this._ctx.select("withTcpPort", { name, port });
+    return new Service(ctx);
+  };
+  withoutEndpoint = (name) => {
+    const ctx = this._ctx.select("withoutEndpoint", { name });
+    return new Service(ctx);
+  };
+  with = (arg) => {
+    return arg(this);
+  };
+}
+
+class ServiceEndpoint extends BaseClient {
+  _id = undefined;
+  _appProtocol = undefined;
+  _forwardLevel = undefined;
+  _tcpPort = undefined;
+  _unixPath = undefined;
+  constructor(ctx, _id, _appProtocol, _forwardLevel, _tcpPort, _unixPath) {
+    super(ctx);
+    this._id = _id;
+    this._appProtocol = _appProtocol;
+    this._forwardLevel = _forwardLevel;
+    this._tcpPort = _tcpPort;
+    this._unixPath = _unixPath;
+  }
+  id = async () => {
+    if (this._id) {
+      return this._id;
+    }
+    const ctx = this._ctx.select("id");
+    const response = await ctx.execute();
+    return response;
+  };
+  appProtocol = async () => {
+    if (this._appProtocol) {
+      return this._appProtocol;
+    }
+    const ctx = this._ctx.select("appProtocol");
+    const response = await ctx.execute();
+    return response;
+  };
+  forwardLevel = async () => {
+    if (this._forwardLevel) {
+      return this._forwardLevel;
+    }
+    const ctx = this._ctx.select("forwardLevel");
+    const response = await ctx.execute();
+    return ForwardLevelNameToValue(response);
+  };
+  socket = () => {
+    const ctx = this._ctx.select("socket");
+    return new Socket(ctx);
+  };
+  tcpPort = async () => {
+    if (this._tcpPort) {
+      return this._tcpPort;
+    }
+    const ctx = this._ctx.select("tcpPort");
+    const response = await ctx.execute();
+    return response;
+  };
+  unixPath = async () => {
+    if (this._unixPath) {
+      return this._unixPath;
+    }
+    const ctx = this._ctx.select("unixPath");
+    const response = await ctx.execute();
+    return response;
+  };
+  withAppProtocol = (protocol) => {
+    const ctx = this._ctx.select("withAppProtocol", { protocol });
+    return new ServiceEndpoint(ctx);
+  };
+  withForwardLevel = (level) => {
+    const metadata = {
+      level: { is_enum: true, value_to_name: ForwardLevelValueToName }
+    };
+    const ctx = this._ctx.select("withForwardLevel", { level, __metadata: metadata });
+    return new ServiceEndpoint(ctx);
+  };
+  withTcpPort = (port) => {
+    const ctx = this._ctx.select("withTcpPort", { port });
+    return new ServiceEndpoint(ctx);
+  };
+  withUnixPath = (path8) => {
+    const ctx = this._ctx.select("withUnixPath", { path: path8 });
+    return new ServiceEndpoint(ctx);
+  };
+  withoutTcpPort = () => {
+    const ctx = this._ctx.select("withoutTcpPort");
+    return new ServiceEndpoint(ctx);
+  };
+  withoutUnixPath = () => {
+    const ctx = this._ctx.select("withoutUnixPath");
+    return new ServiceEndpoint(ctx);
   };
   with = (arg) => {
     return arg(this);
@@ -61874,6 +62269,59 @@ class Socket extends BaseClient {
     const ctx = this._ctx.select("id");
     const response = await ctx.execute();
     return response;
+  };
+  asServiceEndpoint = () => {
+    const ctx = this._ctx.select("asServiceEndpoint");
+    return new ServiceEndpoint(ctx);
+  };
+}
+
+class SocketListener extends BaseClient {
+  _id = undefined;
+  constructor(ctx, _id) {
+    super(ctx);
+    this._id = _id;
+  }
+  id = async () => {
+    if (this._id) {
+      return this._id;
+    }
+    const ctx = this._ctx.select("id");
+    const response = await ctx.execute();
+    return response;
+  };
+  socket = () => {
+    const ctx = this._ctx.select("socket");
+    return new Socket(ctx);
+  };
+}
+
+class _SocketServerClient extends BaseClient {
+  _id = undefined;
+  _serve = undefined;
+  constructor(ctx, _id, _serve) {
+    super(ctx);
+    this._id = _id;
+    this._serve = _serve;
+  }
+  id = async () => {
+    if (this._id) {
+      return this._id;
+    }
+    const ctx = this._ctx.select("id");
+    const response = await ctx.execute();
+    return response;
+  };
+  asSocket = () => {
+    const ctx = this._ctx.select("asSocket");
+    return new Socket(ctx);
+  };
+  serve = async (listener) => {
+    if (this._serve) {
+      return;
+    }
+    const ctx = this._ctx.select("serve", { listener });
+    await ctx.execute();
   };
 }
 
@@ -62924,7 +63372,7 @@ class WorkspaceSDK extends BaseClient {
   };
   generate = () => {
     const ctx = this._ctx.select("generate");
-    return new Changeset(ctx);
+    return new Generator(ctx);
   };
   modules = async () => {
     const ctx = this._ctx.select("modules").select("id");
@@ -63088,6 +63536,7 @@ export {
   argument,
   agent,
   _SyncerClient,
+  _SocketServerClient,
   _NodeClient,
   _ExportableClient,
   WorkspaceSDK,
@@ -63114,7 +63563,9 @@ export {
   Terminal,
   Stat,
   SourceMap,
+  SocketListener,
   Socket,
+  ServiceEndpoint,
   Service,
   Secret,
   SearchSubmatch,
@@ -63129,6 +63580,8 @@ export {
   RegistryProtocolValueToName,
   RegistryProtocolNameToValue,
   RegistryProtocol,
+  PromptAnswer,
+  Prompt,
   Port,
   PatchConflictValueToName,
   PatchConflictNameToValue,
@@ -63184,6 +63637,7 @@ export {
   IdentifierWordKind,
   IdentifierWord,
   Identifier,
+  HostTunnel,
   Host,
   HealthcheckConfig,
   HTTPState,
@@ -63196,6 +63650,7 @@ export {
   GitPushDispositionValueToName,
   GitPushDispositionNameToValue,
   GitPushDisposition,
+  GitHTTPAuthProvider,
   GitCommit,
   GitBundleRef,
   GitBundle,
@@ -63209,6 +63664,9 @@ export {
   FunctionCachePolicyNameToValue,
   FunctionCachePolicy,
   FunctionArg,
+  ForwardLevelValueToName,
+  ForwardLevelNameToValue,
+  ForwardLevel,
   FileTypeValueToName,
   FileTypeNameToValue,
   FileType,
@@ -63242,6 +63700,7 @@ export {
   DaggerSDKError,
   CurrentModule,
   Context,
+  ContainerRegistryAuthProvider,
   Container,
   Connection,
   Command,
@@ -63267,7 +63726,7 @@ export {
   CacheSharingMode,
   BaseClient,
   Artifacts,
-  ArtifactPath,
+  ArtifactMatrix,
   ArtifactDimensionKindValueToName,
   ArtifactDimensionKindNameToValue,
   ArtifactDimensionKind,
