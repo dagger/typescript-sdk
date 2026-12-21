@@ -1,4 +1,4 @@
-name = "codegen"
+name = "typescript-client-codegen"
 engineVersion = "v1.0.0-0"
 source = ".dagger"
 
