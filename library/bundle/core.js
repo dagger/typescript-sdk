@@ -54873,7 +54873,7 @@ async function withSession(fct, cfg = {}) {
   }
 }
 // src/core/dist/engineVersion.js
-var ENGINE_VERSION = "v1.0.0-beta.33";
+var ENGINE_VERSION = "v1.0.0-beta.34";
 // src/core/dist/client.gen.js
 var AcronymStyle;
 (function(AcronymStyle2) {
@@ -56081,12 +56081,14 @@ class Agent extends BaseClient {
 class AgentMessage extends BaseClient {
   _id = undefined;
   _delivery = undefined;
+  _edit = undefined;
   _ref = undefined;
   _response = undefined;
-  constructor(ctx, _id, _delivery, _ref, _response) {
+  constructor(ctx, _id, _delivery, _edit, _ref, _response) {
     super(ctx);
     this._id = _id;
     this._delivery = _delivery;
+    this._edit = _edit;
     this._ref = _ref;
     this._response = _response;
   }
@@ -56105,6 +56107,14 @@ class AgentMessage extends BaseClient {
     const ctx = this._ctx.select("delivery");
     const response = await ctx.execute();
     return AgentMessageDeliveryNameToValue(response);
+  };
+  edit = async (message) => {
+    if (this._edit) {
+      return this._edit;
+    }
+    const ctx = this._ctx.select("edit", { message });
+    const response = await ctx.execute();
+    return response;
   };
   ref = async () => {
     if (this._ref) {

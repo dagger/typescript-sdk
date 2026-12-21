@@ -6,7 +6,7 @@ type EngineE2e {
   """
   Build the revision the engine-dev dependency is pinned to.
 
-  The pin is in dagger-module.toml, not only in the lock. Tracking `@main`
+  The pin is in dang.toml, not only in the lock. Tracking `@main`
   without one made this resolve to whatever main's HEAD was at the time, so
   every generator run rewrote the lock with a newer commit and the
   generated-file check went red again as soon as anyone merged upstream. Bump it
@@ -18,12 +18,8 @@ type EngineE2e {
   compares them with the committed file. Moving one without the other turns
   that check red.
 
-  That is the release's tag commit when the tag still builds. v1.0.0-beta.33's
-  does not: a fresh build installs the latest TypeScript, and 7.1.2 breaks its
-  declaration bundle. So the pin is the merge of dagger/dagger#15587, the main
-  commit with the fix. That build reports v1.0.0-beta.34 and serves one field
-  gated to it, which the bindings do not see because they are introspected in
-  the paired release's view.
+  That is the release's tag commit when the tag still builds, as
+  v1.0.0-beta.34's does.
   """
   let engineCommit(ws: Workspace!): String! {
     let dependency = ws.moduleSource("/.dagger/modules/engine-e2e").dependencies.{{moduleName, pin}}

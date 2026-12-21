@@ -147,7 +147,7 @@ is what runs today.
 ### The engine release a module targets
 
 Each release of this SDK targets one engine release: the one its library bundle
-is built for, `v1.0.0-beta.33` today. A module's core bindings, the
+is built for, `v1.0.0-beta.34` today. A module's core bindings, the
 `client.gen.ts` in its `sdk/` or `clients/dagger/`, are the library's own copy,
 generated for that release, and the library tells the session it starts to serve
 that release. So the core follows the SDK release, not the engine: updating the
@@ -466,7 +466,7 @@ and drives the real CLI through `sdk list`, `module init` with and without
 settings, `call`, and the whole check suite. Provider validation is silent when
 it fails — the engine simply never records `[sdks.typescript]` — so this is what
 tells you the interface still matches. Bumping the branch means changing both
-the `engine-dev` dependency in `.dagger/modules/engine-e2e/dagger-module.toml`
+the `engine-dev` dependency in `.dagger/modules/engine-e2e/dang.toml`
 and `engineCommit` in `.dagger/modules/engine-e2e/main.dang`.
 
 See [`typescript-sdk.dang`](./typescript-sdk.dang) for the full type surface and

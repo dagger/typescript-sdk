@@ -371,7 +371,7 @@ type Packager {
     let host = registry.trimPrefix("https://").trimPrefix("http://").trimSuffix("/")
 
     "registry=" + registry + "\n" +
-      "//" + host + "/:_authToken=${NPM_TOKEN}\n"
+      "//" + host + "/:_authToken=\${NPM_TOKEN}\n"
   }
 
   """
