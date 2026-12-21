@@ -37,7 +37,7 @@ The pairing first moved to beta.15, because a module now generates an
 check suite runs in — `engine-e2e`'s `engine-dev` pin — which went to the
 oldest release carrying `dagger check --parallel` (dagger/dagger#14459), the
 only way to stop ~70 nested checks starting at once. beta.17, beta.18, beta.20,
-beta.23, beta.24, beta.25, beta.28, beta.33 and now beta.34 each moved for the same plain reason: that was
+beta.23, beta.24, beta.25, beta.28, beta.33, beta.34 and now v1.0.0 each moved for the same plain reason: that was
 the current release, and a pairing one release behind puts
 `packager:library-bindings/stale` red on whatever engine people actually run.
 beta.19, beta.21, beta.22, beta.26, beta.27 and beta.29 to beta.32 were never paired with; the current release
@@ -57,11 +57,11 @@ The sources did not move either time, because nothing required them to:
 
 - `src/core/client.gen.ts` is regenerated here, not vendored, and
   `packager:library-bindings/stale` is green inside the pinned engine, in
-  beta.34's view — so the bindings half of the pairing is already beta.34's.
+  v1.0.0's view — so the bindings half of the pairing is already v1.0.0's.
 - `runtimes:{node,bun,deno}-runs-check` load and run modules built from the
   committed `bundle/` in that same engine.
 
-So this is vendoring lag, not a broken pairing: upstream's beta.12–beta.34
+So this is vendoring lag, not a broken pairing: upstream's beta.12–v1.0.0
 changes to the runtime sources (introspector, decorators, registry,
 `compute_query`) are improvements
 this repo has not taken, and several of those files carry local work that a
@@ -210,6 +210,13 @@ and rewords the caching note of `Client.prompt()`. No symbol is removed. The
 regenerated file is byte for byte the `packages/core/client.gen.ts` at the
 dagger/dagger v1.0.0-beta.34 tag. The bundle grows by under 1 KB. The
 `engine-dev` pin is the tag's commit again, because the tag builds.
+
+beta.34 → v1.0.0 moves no binding. `packages/core/client.gen.ts` is byte for
+byte the same at the dagger/dagger v1.0.0 and v1.0.0-beta.34 tags, and so is
+`src/core/client.gen.ts` here. `dagger generate` on a v1.0.0 engine changes
+nothing beyond the release the bundle announces, `v1.0.0`. Upstream's
+TypeScript sources change only the CLI release `provisioning/default.ts`
+downloads. The `engine-dev` pin is the v1.0.0 tag's commit, `fdc58037`.
 
 ## What was left behind
 
