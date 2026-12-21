@@ -371,8 +371,8 @@ type TypescriptSdk {
   So the beta.18 the docs and the generated entrypoint's header still name is
   correct and deliberate, not a reference this bump forgot to move.
 
-  Generating one is another matter: this SDK module declares
-  **v1.0.0-beta.26**, the first release serving `ModuleSource.naming`
+  Generating one is another matter: this SDK module declares **v1.0.0**, past
+  v1.0.0-beta.26, the first release serving `ModuleSource.naming`
   (dagger/dagger#14996), which the entrypoint generators ask how the engine
   names the module's own declarations. A module the engine names by its
   identifier naming rules (one declaring v1.0.0-beta.26 or later) needs such an
