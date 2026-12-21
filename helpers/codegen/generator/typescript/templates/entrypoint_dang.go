@@ -886,7 +886,7 @@ func (c *dangFuncCtx) dangRequireGeneratedBody() string {
 		fmt.Fprintf(&b, "      raise %s + facadeImporters.join(\", \") + %s\n",
 			dangString(fmt.Sprintf("module %q cannot run: @dagger.io/dagger, which this scope does not generate, is imported by ", c.moduleName())),
 			dangString(". Set globalClient = true in the scope's settings in dagger.toml and run `dagger generate`, "+
-				"or import core from @dagger.io/core, the decorators from @dagger.io/module and each dependency from @dagger.io/<name>."))
+				"or import dag as core from @dagger.io/core, the decorators from @dagger.io/module and each dependency from @dagger.io/<name>."))
 		b.WriteString("    } else ")
 	}
 	b.WriteString("{\n      null\n    }")
