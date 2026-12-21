@@ -1,5 +1,5 @@
-{{ if .SplitClients }}import { dag, Workspace, Directory, Container } from "@dagger.io/core"
-import { object, func } from "@dagger.io/module"{{ else }}import { dag, Workspace, Directory, Container, object, func } from "@dagger.io/dagger"{{ end }}
+{{ if .SplitClients }}import { dag as core, Workspace, Directory, Container } from "@dagger.io/core"
+import { object, func } from "@dagger.io/module"{{ else }}import { dag as core, Workspace, Directory, Container, object, func } from "@dagger.io/dagger"{{ end }}
 
 @object()
 export class {{ .ModuleName }} {
@@ -22,7 +22,7 @@ export class {{ .ModuleName }} {
   /** A container with the source mounted, ready to build on. */
   @func()
   container(): Container {
-    return dag
+    return core
       .container()
       .from(this.baseImageAddress)
       .withDirectory("/src", this.source)
