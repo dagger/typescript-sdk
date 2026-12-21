@@ -2373,6 +2373,9 @@ type GenerateChecks {
   bundle keeps no client.gen.ts once the aggregated client goes, and the facade
   never had a core.js. Asserted on the tree rather than on removedPaths, since
   what matters is what the scope is left holding.
+
+  Turning `globalClient` off is refused while the source still imports
+  `@dagger.io/dagger`, so the check moves the import first, as a user would.
   """
   generatePrunesBundleOnFlipCheck(ws: Workspace!): Void @check {
     let path = fixtures.out + "/prune-on-flip"
@@ -2425,9 +2428,19 @@ type GenerateChecks {
       )
     }
 
-    let dropped = Gen.scope(facade, path, name, template: "empty", legacyRuntime: false, noRemoteCoreLib: false)
+    Asserts.stringContains(
+      Gen.failure(Gen.scope(facade, path, name, template: "empty", legacyRuntime: false, noRemoteCoreLib: false)),
+      "does not generate, from " + path + "/src/index.ts:",
+      "turning globalClient off should be refused while the source still imports the facade",
+    )
+
+    let ported = facade.withNewFile(
+      "/" + path + "/src/index.ts",
+      "import { object } from \"@dagger.io/module\"\n\n@object()\nexport class PruneOnFlip {}\n",
+    )
+    let dropped = Gen.scope(ported, path, name, template: "empty", legacyRuntime: false, noRemoteCoreLib: false)
     Asserts.assert(
-      facade.withChanges(dropped).directory("/" + path).exists("clients/dagger") == false,
+      ported.withChanges(dropped).directory("/" + path).exists("clients/dagger") == false,
       "turning globalClient off should take the facade with it, got removed [" +
         dropped.removedPaths.join(", ") + "]",
     )
