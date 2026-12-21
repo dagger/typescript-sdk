@@ -817,6 +817,45 @@ type ClientChecks {
   }
 
   """
+  A registry client scope whose code still imports @dagger.io/dagger keeps the
+  facade, generated as under globalClient, so it goes on working, and importing
+  the facade warns, naming the importing files and both ways out. Installed and
+  run, because stderr at run time is where a user sees it.
+  """
+  registryClientFacadeImportCheck(ws: Workspace!): Void @check {
+    let scope = fixtures.out + "/registry-client-facade"
+    let seeded = ws
+      .withNewFile("/" + scope + "/package.json", "{\n  \"name\": \"app\",\n  \"version\": \"1.0.0\"\n}\n")
+      .withNewFile(
+        "/" + scope + "/main.mts",
+        "import { connection, dag } from \"@dagger.io/dagger\"\n" +
+          "import { clientApp } from \"@dagger.io/client-app\"\n" +
+          "console.log(typeof connection, typeof dag, typeof clientApp)\n",
+      )
+    let changes = registryClients(seeded, scope)
+    let path = clientDir(scope)
+    Asserts.generated(changes, path + "/dagger/index.ts")
+    let client = changes.layer.file(path + "/client-app/client-app.gen.ts").contents
+    Asserts.stringContains(client, "from \"@dagger.io/dagger\"", "its client should import the facade, as under globalClient")
+
+    let ran = container
+      .from("node:22-alpine")
+      .withMountedCache("/root/.npm", cacheVolume("npm-cache"))
+      .withDirectory("/app", seeded.withChanges(changes).directory("/" + scope))
+      .withWorkdir("/app")
+      .withExec(["npm", "install", "--no-audit", "--no-fund"])
+      .withExec(["node", "--experimental-strip-types", "main.mts"])
+    Asserts.stringContains(ran.stdout, "function object function", "the app should still run. Got: " + ran.stdout)
+    Asserts.stringContains(
+      ran.stderr,
+      "is imported by main.mts. Set globalClient = true",
+      "and the facade should warn, naming the file. Got: " + ran.stderr,
+    )
+
+    null
+  }
+
+  """
   A module's API names only core types and its own, so no generated client
   imports another and each client package depends on the library alone. Not
   this SDK's guarantee but the engine's, since a target can be written in any

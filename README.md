@@ -418,7 +418,10 @@ default, or against the vendored offline tree under `noRemoteCoreLib`.
 Under `noRemoteCoreLib` or `globalClient` the scope gets the library as
 `clients/dagger/` instead, the vendored bundle or the facade, linked as
 `"@dagger.io/dagger": "file:./clients/dagger"` in place of the three layers,
-and the code imports `connection` and `dag` from `@dagger.io/dagger`.
+and the code imports `connection` and `dag` from `@dagger.io/dagger`. A scope
+whose code still imports `@dagger.io/dagger` without either setting gets it
+too, so it keeps working, and importing it prints a warning naming those files
+and both ways out: set `globalClient`, or import from the three layers.
 
 The installed `@dagger.io/core` decides the API a client gets, so the scope pins
 it the way a module does (see "The engine release a module targets"): the first
