@@ -865,6 +865,12 @@ func (c *dangFuncCtx) dangRequireGeneratedBody() string {
 	// anywhere but the caller's checkout has generated files all the same, and
 	// this check is about whether they were committed.
 	b.WriteString("let dir = currentModule.source\n")
+	if c.opts.SplitRuntimeImports {
+		// Nothing here resolves @dagger.io/dagger, and the runtime's own error for
+		// it (esbuild's, under node) names neither way out.
+		fmt.Fprintf(&b, "    let facadeImporters = dir.search(pattern: %s, paths: [\"src\"], globs: [\"*.ts\", \"*.mts\", \"*.cts\", \"*.tsx\"], filesOnly: true).{{filePath}}.map { hit => hit.filePath }\n",
+			dangString(dangFacadeImportPattern))
+	}
 	b.WriteString("    ")
 
 	for _, file := range c.dangRequiredFiles() {
@@ -875,10 +881,23 @@ func (c *dangFuncCtx) dangRequireGeneratedBody() string {
 			c.moduleName(), file)))
 		b.WriteString("    } else ")
 	}
+	if c.opts.SplitRuntimeImports {
+		b.WriteString("if (facadeImporters.length > 0) {\n")
+		fmt.Fprintf(&b, "      raise %s + facadeImporters.join(\", \") + %s\n",
+			dangString(fmt.Sprintf("module %q cannot run: @dagger.io/dagger, which this scope does not generate, is imported by ", c.moduleName())),
+			dangString(". Set globalClient = true in the scope's settings in dagger.toml and run `dagger generate`, "+
+				"or import core from @dagger.io/core, the decorators from @dagger.io/module and each dependency from @dagger.io/<name>."))
+		b.WriteString("    } else ")
+	}
 	b.WriteString("{\n      null\n    }")
 
 	return b.String()
 }
+
+// dangFacadeImportPattern matches an import of @dagger.io/dagger or a subpath:
+// `from`, a side-effect import or import(). A line opening with a comment does
+// not count, so a commented-out import does not stop the module.
+const dangFacadeImportPattern = `^\s*(?:[^/*\s].*)?(from|import)\s*\(?\s*["']@dagger\.io/dagger(/[^"']*)?["']`
 
 // dangBaseChain renders the body of base(): the image, whatever the JS runtime
 // needs before anything module-specific, and the package manager's download

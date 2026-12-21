@@ -341,9 +341,10 @@ re-attaches every client's root fields to the core `dag` so pre-1.0
 `dag.<dep>()` keeps resolving. Two settings decide what a scope gets:
 `noRemoteCoreLib` vendors ~5MB of bundled library into `clients/dagger/` instead
 of resolving the layers, and `globalClient` puts the facade on top. Both are off
-by default. Generating a module whose `src/` still imports `@dagger.io/dagger`
-in a scope without the facade is refused, naming each file that imports it,
-rather than failing at call time.
+by default. A module that still imports `@dagger.io/dagger` in a scope without
+the facade generates as usual, and each call fails before it runs, naming the
+files that import it and both ways out: set `globalClient`, or import from the
+packages above.
 
 `globalClient` has no effect wherever the library is carried rather than
 resolved, because then the facade *is* the library — it carries the bundle, and

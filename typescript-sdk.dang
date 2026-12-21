@@ -594,7 +594,6 @@ type TypescriptSdk {
       } else {
         moduleSourcePath(configured, scope)
       }
-      let facadeFree = checkFacadeImports(seeded, source, name)
       # Before anything below loads the module, not on the way out. A module
       # source read off a workspace honours the module's .gitignore, so the
       # `/sdk` a pre-1.0 engine left there hides the staged sdk/ from the self
@@ -688,35 +687,6 @@ type TypescriptSdk {
       raise subject + " pins targetVersion " + pinned + ", which this release of the TypeScript SDK " +
         "cannot generate for: it targets " + bundleEngineVersion + " only. Remove targetVersion from the scope's " +
         "settings in dagger.toml, or install the SDK release built for " + pinned
-    }
-    null
-  }
-
-  """
-  Refuse a module whose source imports `@dagger.io/dagger` when the scope has no
-  facade to resolve it, the shape a pre-1.0 module arrives in from `dagger module
-  migrate`. Unguarded, generation succeeds, since the scan synthesizes the
-  import, and the module fails at call time with `Cannot find package
-  '@dagger.io/dagger'`, naming neither the setting nor the packages replacing it.
-
-  Matched as text, so a commented-out import is refused too.
-  """
-  let checkFacadeImports(ws: Workspace!, source: String!, name: String!): Void {
-    let importers = if (aggregatedClient) {
-      []
-    } else {
-      let src = literalGlob(scopeFile(source, "src"))
-      ws
-        .directory("/", include: ["ts", "mts", "cts", "tsx"].map { ext => src + "/**/*." + ext })
-        .search(pattern: "(from|import)\\s*\\(?\\s*[\"']@dagger\\.io/dagger(/[^\"']*)?[\"']", filesOnly: true)
-        .{{filePath}}
-        .map { hit => hit.filePath }
-    }
-    if (importers.length > 0) {
-      raise "module \"" + name + "\" imports @dagger.io/dagger, which this scope does not generate, from " +
-        importers.join(", ") + ": set globalClient = true in the scope's settings in dagger.toml to keep it, " +
-        "or import core from @dagger.io/core, the decorators from @dagger.io/module and " +
-        "each dependency from @dagger.io/<name>"
     }
     null
   }

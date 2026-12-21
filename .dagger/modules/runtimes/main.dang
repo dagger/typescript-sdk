@@ -93,6 +93,43 @@ type Runtimes {
   }
 
   """
+  A module that still imports @dagger.io/dagger in a scope without the facade
+  should generate, and its calls should fail naming the importing files and
+  both ways out, rather than with the runtime's resolution error.
+
+  The fixtures import the facade (see entrypointErrorTextCheck), so generating
+  them without globalClient is the state a module written before the facade
+  became optional is upgraded into. Every runtime, because each fails on the
+  import differently: node while esbuild bundles, bun and deno as they load.
+  """
+  entrypointFacadeImportErrorCheck(ws: Workspace!): Void @check {
+    assertFacadeImportError(ws, "node")
+    assertFacadeImportError(ws, "bun")
+    assertFacadeImportError(ws, "deno")
+  }
+
+  let assertFacadeImportError(ws: Workspace!, runtime: String!): Void {
+    let path = fixtures + "/" + runtime
+    let name = "runtime-" + runtime
+    let installed = typescriptSdk(legacyRuntime: false, skipGenerateFilename: "")
+      .generateScope(ws.withWorkdir(path), isModule: true, name: name, clients: [])
+      .withWorkdir(".")
+      .withModule(path, name: name)
+
+    let message = {
+      let ran = installed.artifacts(include: [name + ":nonce-failure"]).items.{{ value.{{ id }} }}
+      "the " + runtime + " fixture loaded without @dagger.io/dagger; artifacts found: " + toString(ran.length)
+    } rescue {
+      err: GraphQLError! => err.message
+    }
+    if (message.contains("is imported by src/index.ts. Set globalClient = true in the scope's settings") == false) {
+      raise "a " + runtime + " call that cannot load @dagger.io/dagger should name the ways out, got: " + message
+    }
+
+    null
+  }
+
+  """
   A function that throws should run again the next time it is called, as it
   does under the builtin runtime: a failed call is never cached.
 
