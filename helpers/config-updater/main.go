@@ -90,7 +90,9 @@ func run(args []string) error {
 		// The deno.json counterpart of shared-deps: wire a client scope to its
 		// vendored core and client packages as import-map aliases — Deno resolves
 		// through the map, not node_modules — plus the unstable flags the library
-		// needs under Deno. CORE_DIR "-" prunes everything this writer owns.
+		// needs under Deno. A MODULE of NAME=TARGET maps @dagger.io/NAME to TARGET
+		// verbatim. CORE_DIR "-" writes no facade alias, and with no MODULE prunes
+		// everything this writer owns.
 		if len(extra) < 2 {
 			return fmt.Errorf("usage: config-updater deno-deps INPUT_PATH OUTPUT_PATH CORE_DIR CLIENTS_DIR [MODULE...]")
 		}
@@ -746,13 +748,14 @@ func updateDenoConfig(denoConfig, coreDir, clientsDir string, modules, plain []s
 // is written — no compiler import, no nodeModulesDir, no experimentalDecorators,
 // which Deno warns about on every run of an app that never uses decorators.
 //
-// coreDir "-" means the scope has no generated core any more (its last client
-// left): every alias and flag this writer owns goes, and an `imports` or
-// `unstable` emptied by that goes with them. The user's own entries and flags
-// are untouched either way.
+// coreDir "-" means the scope has no facade. With clients left that is a
+// registry scope, whose layers come in as NAME=TARGET modules; with none, its
+// last client left: every alias and flag this writer owns goes, and an
+// `imports` or `unstable` emptied by that goes with them. The user's own
+// entries and flags are untouched either way.
 func updateDenoDeps(denoConfig, coreDir, clientsDir string, modules []string) (string, error) {
 	var err error
-	if coreDir != noLibAlias {
+	if coreDir != noLibAlias || len(modules) > 0 {
 		denoConfig, err = updateScopeAliases(denoConfig, "imports", libDir(coreDir), clientsDir, modules, false)
 		if err != nil {
 			return "", err

@@ -2,7 +2,8 @@
 Checks for typed client generation, the client half of `generateScope`.
 
 A standalone client scope renders one npm-installable package per target under
-clients/, beside the scope's own @dagger.io/dagger package. The scope's
+clients/, beside the scope's own @dagger.io/dagger package where it carries the
+library, which every check here but the registry ones does. The scope's
 package.json names each as a file: dependency — the SDK owns its @dagger.io/*
 entries and nothing else in it — so `npm install` in the scope wires everything;
 the rest of the scope is the user's.
@@ -46,6 +47,47 @@ type ClientChecks {
       isModule: false,
       clients: [ws.moduleSource("/" + fixtures.clientModule)],
     )
+  }
+
+  """
+  Generate the client half of a scope bound to the client-app fixture, with the
+  library from npm: the default, which these checks otherwise opt out of.
+  """
+  let registryClients(ws: Workspace!, scope: String!): Changeset! {
+    Gen.scope(
+      ws,
+      scope,
+      "",
+      isModule: false,
+      clients: [ws.moduleSource("/" + fixtures.clientModule)],
+      legacyRuntime: false,
+      noRemoteCoreLib: false,
+    )
+  }
+
+  """
+  What a registry scope's code imports in place of the facade, as a file that
+  only loads them: running anything would need an engine.
+  """
+  let registryLoad: String! {
+    "import { connection } from \"@dagger.io/connect\"\n" +
+      "import { dag } from \"@dagger.io/core\"\n" +
+      "import { clientApp } from \"@dagger.io/client-app\"\n" +
+      "console.log(typeof connection, typeof dag, typeof clientApp)\n"
+  }
+
+  """
+  Assert a registry scope has no facade and its client names the layers it
+  imports instead.
+  """
+  let noFacade(changes: Changeset!, scope: String!): Void {
+    let path = clientDir(scope)
+    Asserts.notAdded(changes, path + "/dagger/package.json", "a scope with the library from npm should get no clients/dagger")
+    let client = changes.layer.file(path + "/client-app/client-app.gen.ts").contents
+    Asserts.stringContains(client, "from \"@dagger.io/core\"", "a client should import core by name")
+    Asserts.stringContains(client, "from \"@dagger.io/session\"", "and session")
+    Asserts.stringNotContains(client, "@dagger.io/dagger", "and nothing from the facade")
+    null
   }
 
   """
@@ -550,8 +592,8 @@ type ClientChecks {
   """
   A scope serving two targets gets one shared library package and one package
   per target, each serving its own module — no per-target duplication of the
-  core API, no central serve, and each package linking the sibling it might
-  reference.
+  core API, no central serve, and no package depending on another: neither
+  client can reference the other's types (dependencyTypesRefusedCheck).
   """
   multipleClientsCheck(ws: Workspace!): Void @check {
     let path = clientDir(fixtures.clientOutput)
@@ -572,15 +614,17 @@ type ClientChecks {
     Asserts.generated(changes, path + "/generate-app/generate-app.gen.ts")
 
     # Each client serves its own module, in its own file — not a central
-    # bootstrap in the core — and links its sibling as a file: dependency.
+    # bootstrap in the core — and stands alone: it neither imports nor depends
+    # on the other.
     let tree = changes.after.directory(path)
     servesLocalModule(tree.file("client-app/client-app.gen.ts").contents, fixtures.clientModule, "the first target's client should serve its own module")
     servesLocalModule(tree.file("generate-app/generate-app.gen.ts").contents, fixtures.generateModule, "the second target's client should serve its own module")
-    Asserts.stringContains(
-      tree.file("client-app/package.json").contents,
-      "\"@dagger.io/generate-app\": \"file:../generate-app\"",
-      "a client package should link its siblings",
-    )
+    [["client-app", "generate-app"], ["generate-app", "client-app"]].each { pair =>
+      let own = pair.takeFirst(1).join("")
+      let other = pair.dropFirst(1).join("")
+      Asserts.stringNotContains(tree.file(own + "/" + own + ".gen.ts").contents, "@dagger.io/" + other, own + "'s client should not import " + other)
+      Asserts.stringNotContains(tree.file(own + "/package.json").contents, "@dagger.io/" + other, own + "'s package should not depend on " + other)
+    }
 
     null
   }
@@ -685,6 +729,171 @@ type ClientChecks {
     Asserts.stringNotContains(denoConfig, "bare-node-builtins", "the SDK's unstable flags should leave with the packages")
     Asserts.stringContains(denoConfig, "\"dev\"", "the user's own deno.json entries must survive removal")
     Asserts.stringContains(denoConfig, "\"kv\"", "the user's own unstable flags must survive removal")
+
+    null
+  }
+
+  """
+  A client scope that resolves the library from npm, the default, gets no
+  clients/dagger: its client imports core and session by name, and the scope's
+  package.json declares those and connect itself. Installed, type-checked and
+  loaded the way a user consumes it, against what npm serves, because only that
+  shows nothing still reaches for the facade.
+  """
+  registryClientCheck(ws: Workspace!): Void @check {
+    let scope = fixtures.out + "/registry-client"
+    let seeded = ws.withNewFile("/" + scope + "/package.json", "{\n  \"name\": \"app\",\n  \"version\": \"1.0.0\"\n}\n")
+    let changes = registryClients(seeded, scope)
+    noFacade(changes, scope)
+
+    let manifest = changes.layer.file(scope + "/package.json").contents
+    ["core", "session", "connect"].each { layer =>
+      Asserts.stringContains(manifest, "\"@dagger.io/" + layer + "\": \"", "the scope should declare @dagger.io/" + layer + ". Got: " + manifest)
+    }
+    Asserts.stringNotContains(manifest, "@dagger.io/dagger", "and link no facade. Got: " + manifest)
+
+    let mainTs = "import { connection } from \"@dagger.io/connect\"\n" +
+      "import { dag } from \"@dagger.io/core\"\n" +
+      "import { clientApp } from \"@dagger.io/client-app\"\n" +
+      "export async function run(): Promise<string> {\n" +
+      "  let out = \"\"\n" +
+      "  await connection(async () => {\n" +
+      "    await dag.container().from(\"alpine\").sync()\n" +
+      "    out = await clientApp().hello(\"world\")\n" +
+      "  })\n" +
+      "  return out\n" +
+      "}\n"
+
+    let out = container
+      .from("node:22-alpine")
+      .withMountedCache("/root/.npm", cacheVolume("npm-cache"))
+      .withDirectory("/app", seeded.withChanges(changes).directory("/" + scope))
+      .withWorkdir("/app")
+      .withNewFile("/app/tsconfig.json", "{\n  \"compilerOptions\": {\n    \"module\": \"nodenext\",\n    \"target\": \"esnext\",\n    \"strict\": true,\n    \"skipLibCheck\": true,\n    \"types\": []\n  },\n  \"include\": [\"main.ts\"]\n}")
+      .withNewFile("/app/main.ts", mainTs)
+      .withNewFile("/app/load.mts", registryLoad)
+      .withExec(["npm", "install", "--no-audit", "--no-fund"])
+      .withExec(["npx", "--no-install", "tsc", "--noEmit", "-p", "tsconfig.json"])
+      .withExec(["node", "--experimental-strip-types", "load.mts"])
+      .stdout
+
+    Asserts.stringContains(out, "function object function", "the scope's packages should load under node. Got: " + out)
+
+    null
+  }
+
+  """
+  The Deno side of registryClientCheck: the layers land in deno.json's import
+  map as npm: specifiers, core at the scope's pin, and a plain `deno check` and
+  `deno run` resolve them with no facade and no package.json.
+  """
+  registryDenoClientCheck(ws: Workspace!): Void @check {
+    let scope = fixtures.out + "/registry-client-deno"
+    let seeded = ws.withNewFile("/" + scope + "/deno.json", "{}\n")
+    let changes = registryClients(seeded, scope)
+    noFacade(changes, scope)
+    Asserts.untouched(changes, scope + "/package.json", "a Deno scope must not be given a package.json")
+
+    let denoConfig = changes.layer.file(scope + "/deno.json").contents
+    ["core", "session", "connect"].each { layer =>
+      Asserts.stringContains(denoConfig, "\"@dagger.io/" + layer + "\": \"npm:@dagger.io/" + layer + "@", "deno.json should map @dagger.io/" + layer + " to npm. Got: " + denoConfig)
+    }
+    Asserts.stringContains(denoConfig, "\"npm:@dagger.io/core@~", "core in the range form Deno accepts. Got: " + denoConfig)
+    Asserts.stringNotContains(denoConfig, "@dagger.io/dagger", "and alias no facade. Got: " + denoConfig)
+
+    let out = container
+      .from("denoland/deno:2.5.6")
+      .withMountedCache("/deno-dir", cacheVolume("deno-cache"))
+      .withDirectory("/app", seeded.withChanges(changes).directory("/" + scope))
+      .withWorkdir("/app")
+      .withNewFile("/app/load.ts", registryLoad)
+      .withExec(["deno", "check", "load.ts"])
+      .withExec(["deno", "run", "-A", "load.ts"])
+      .stdout
+
+    Asserts.stringContains(out, "function object function", "the scope's packages should load under deno. Got: " + out)
+
+    null
+  }
+
+  """
+  A registry client scope whose code still imports @dagger.io/dagger keeps the
+  facade, generated as under globalClient, so it goes on working, and importing
+  the facade warns, naming the importing files and both ways out. Installed and
+  run, because stderr at run time is where a user sees it.
+  """
+  registryClientFacadeImportCheck(ws: Workspace!): Void @check {
+    let scope = fixtures.out + "/registry-client-facade"
+    let seeded = ws
+      .withNewFile("/" + scope + "/package.json", "{\n  \"name\": \"app\",\n  \"version\": \"1.0.0\"\n}\n")
+      .withNewFile(
+        "/" + scope + "/main.mts",
+        "import { connection, dag } from \"@dagger.io/dagger\"\n" +
+          "import { clientApp } from \"@dagger.io/client-app\"\n" +
+          "console.log(typeof connection, typeof dag, typeof clientApp)\n",
+      )
+    let changes = registryClients(seeded, scope)
+    let path = clientDir(scope)
+    Asserts.generated(changes, path + "/dagger/index.ts")
+    let client = changes.layer.file(path + "/client-app/client-app.gen.ts").contents
+    Asserts.stringContains(client, "from \"@dagger.io/dagger\"", "its client should import the facade, as under globalClient")
+
+    let ran = container
+      .from("node:22-alpine")
+      .withMountedCache("/root/.npm", cacheVolume("npm-cache"))
+      .withDirectory("/app", seeded.withChanges(changes).directory("/" + scope))
+      .withWorkdir("/app")
+      .withExec(["npm", "install", "--no-audit", "--no-fund"])
+      .withExec(["node", "--experimental-strip-types", "main.mts"])
+    Asserts.stringContains(ran.stdout, "function object function", "the app should still run. Got: " + ran.stdout)
+    Asserts.stringContains(
+      ran.stderr,
+      "is imported by main.mts. Set globalClient = true",
+      "and the facade should warn, naming the file. Got: " + ran.stderr,
+    )
+
+    null
+  }
+
+  """
+  A module's API names only core types and its own, so no generated client
+  imports another and each client package depends on the library alone. Not
+  this SDK's guarantee but the engine's, since a target can be written in any
+  SDK: it refuses a module whose field, function return or argument is typed by
+  a dependency's object.
+
+  Probed with the smallest modules that try each, Dang so no codegen stands
+  between the module and the engine, plus one that uses the same dependency
+  only inside, so a refusal is the rule and not the fixture. If this starts
+  failing, the engine has opened one of these, and a client package has to
+  declare the siblings its client imports again.
+  """
+  dependencyTypesRefusedCheck(ws: Workspace!): Void @check {
+    let tree = directory
+      .withNewFile("b/dagger.json", "{\"name\": \"b\", \"engineVersion\": \"latest\", \"sdk\": {\"source\": \"dang\"}}\n")
+      .withNewFile("b/main.dang", "type B {\n  pub thing: Thing! {\n    Thing(label: \"from b\")\n  }\n}\n\ntype Thing {\n  pub label: String!\n}\n")
+
+    [
+      {{name: "inside", body: "type AInside {\n  pub label: String! {\n    b.thing.label\n  }\n}\n", want: ""}},
+      {{name: "ret", body: "type ARet {\n  pub borrowed: BThing! {\n    b.thing\n  }\n}\n", want: "object \"ARet\" function \"borrowed\" cannot return external type from dependency module \"b\""}},
+      {{name: "arg", body: "type AArg {\n  pub takes(thing: BThing!): String! {\n    thing.label\n  }\n}\n", want: "object \"AArg\" function \"takes\" arg \"thing\" cannot reference external type from dependency module \"b\""}},
+      {{name: "field", body: "type AField {\n  pub held: BThing!\n}\n", want: "object \"AField\" field \"held\" cannot reference external type from dependency module \"b\""}},
+    ].each { probe =>
+      let dir = "a-" + probe.name
+      let source = tree
+        .withNewFile(dir + "/dagger.json", "{\"name\": \"" + dir + "\", \"engineVersion\": \"latest\", \"sdk\": {\"source\": \"dang\"}, \"dependencies\": [{\"name\": \"b\", \"source\": \"../b\"}]}\n")
+        .withNewFile(dir + "/main.dang", probe.body)
+        .asWorkspace
+        .moduleSource("/" + dir)
+      let got = { "loaded " + toString(source.asModule.objects.{{kind}}.length) } rescue {
+        err: Error! => err.message
+      }
+      if (probe.want == "") {
+        Asserts.assert(got.hasPrefix("loaded"), "a module using its dependency only inside should load. Got: " + got)
+      } else {
+        Asserts.stringContains(got, probe.want, "the engine should refuse " + dir + ". Got: " + got)
+      }
+    }
 
     null
   }
