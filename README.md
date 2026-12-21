@@ -466,7 +466,7 @@ and drives the real CLI through `sdk list`, `module init` with and without
 settings, `call`, and the whole check suite. Provider validation is silent when
 it fails — the engine simply never records `[sdks.typescript]` — so this is what
 tells you the interface still matches. Bumping the branch means changing both
-the `engine-dev` dependency in `.dagger/modules/engine-e2e/dagger-module.toml`
+the `engine-dev` dependency in `.dagger/modules/engine-e2e/dang.toml`
 and `engineCommit` in `.dagger/modules/engine-e2e/main.dang`.
 
 See [`typescript-sdk.dang`](./typescript-sdk.dang) for the full type surface and

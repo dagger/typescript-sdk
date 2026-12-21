@@ -6,7 +6,7 @@ type EngineE2e {
   """
   Build the revision the engine-dev dependency is pinned to.
 
-  The pin is in dagger-module.toml, not only in the lock. Tracking `@main`
+  The pin is in dang.toml, not only in the lock. Tracking `@main`
   without one made this resolve to whatever main's HEAD was at the time, so
   every generator run rewrote the lock with a newer commit and the
   generated-file check went red again as soon as anyone merged upstream. Bump it
