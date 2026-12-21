@@ -6251,12 +6251,13 @@ declare class Agent extends BaseClient {
 declare class AgentMessage extends BaseClient {
     private readonly _id?;
     private readonly _delivery?;
+    private readonly _edit?;
     private readonly _ref?;
     private readonly _response?;
     /**
      * Constructor is used for internal usage only, do not create object from it.
      */
-    constructor(ctx?: Context, _id?: ID, _delivery?: AgentMessageDelivery, _ref?: string, _response?: string);
+    constructor(ctx?: Context, _id?: ID, _delivery?: AgentMessageDelivery, _edit?: boolean, _ref?: string, _response?: string);
     /**
      * A unique identifier for this AgentMessage.
      */
@@ -6268,6 +6269,16 @@ declare class AgentMessage extends BaseClient {
      * @experimental
      */
     delivery: () => Promise<AgentMessageDelivery>;
+    /**
+     * Replace the text of a message you sent, keeping its ref, queue position and content blocks.
+     *
+     * Returns true if edited, false if the agent already took the message from its mailbox or discarded it. Edits never enqueue another message. Conversation history and already resolved replies are unchanged.
+     *
+     * Only the original sender can edit pending mail. Non-agent callers share the user identity. Lifecycle events cannot be edited.
+     * @param message Replacement for the message argument of send. Pass an empty string to clear the text.
+     * @experimental
+     */
+    edit: (message: string) => Promise<boolean>;
     /**
      * The message's short ref within the receiving agent's runtime, e.g. "#3".
      *
@@ -11423,7 +11434,7 @@ declare class Client extends BaseClient {
      *
      * Answers are remembered for the session, per asking module, message and kind of answer (and, for a choice, the choices offered).
      *
-     * A module function that asks is never reused for another call. Calls on an object it returns are cached by the function call, though: a function returning an object built from an answer should declare a per-session (or never) cache policy, so another session gets its own.
+     * A module function that asks is never reused for another call, and neither is what it returns: calls on an object it returns are made again for each call of the function.
      * @param message The question, as Markdown.
      * @param opts.key Remember answers beyond the session under this key, in the user's configuration (prompt-answers.json in Dagger's configuration directory, where they can be removed), for the asking module only. The user is told so when asked.
      *
