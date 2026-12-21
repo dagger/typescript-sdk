@@ -704,6 +704,38 @@ func TestGenerateDangEntrypointGuardsGeneratedFiles(t *testing.T) {
 	}
 }
 
+// TestGenerateDangEntrypointGuardsFacadeImports pins the guard a scope without
+// the facade adds: a module still importing @dagger.io/dagger fails its calls
+// naming the files and both ways out, not with the runtime's resolution error.
+// A facade scope resolves the import, so it gets no guard.
+func TestGenerateDangEntrypointGuardsFacadeImports(t *testing.T) {
+	for _, split := range []bool{true, false} {
+		gen := &TypeScriptGenerator{Config: generator.Config{
+			DangEntrypointConfig: &generator.DangEntrypointGeneratorConfig{
+				TypedefJSONPath:     "testdata/typedef_smoke.json",
+				Naming:              smokeNaming(),
+				ClientVersion:       "v1.0.0-beta.20",
+				ModuleName:          "smoke-mod",
+				Runtime:             "node",
+				ModulePath:          ".dagger/modules/smoke",
+				SplitRuntimeImports: split,
+			},
+		}}
+
+		state, err := gen.GenerateDangEntrypoint(context.Background())
+		require.NoError(t, err)
+		got := readOverlay(t, state, DefaultDangEntrypointFile)
+
+		if !split {
+			require.NotContains(t, got, "facadeImporters")
+			continue
+		}
+		require.Contains(t, got, "let facadeImporters = dir.search(")
+		require.Contains(t, got, `module \"smoke-mod\" cannot run: @dagger.io/dagger`)
+		require.Contains(t, got, "Set globalClient = true in the scope's settings")
+	}
+}
+
 // TestGenerateDangEntrypointRaisesDispatchErrors pins the entrypoint's half of
 // the dispatcher's protocol.
 //
