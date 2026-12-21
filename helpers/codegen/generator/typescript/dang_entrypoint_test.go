@@ -733,6 +733,7 @@ func TestGenerateDangEntrypointGuardsFacadeImports(t *testing.T) {
 		require.Contains(t, got, "let facadeImporters = dir.search(")
 		require.Contains(t, got, `module \"smoke-mod\" cannot run: @dagger.io/dagger`)
 		require.Contains(t, got, "Set globalClient = true in the scope's settings")
+		require.Contains(t, got, "import dag as core from @dagger.io/core")
 	}
 }
 
