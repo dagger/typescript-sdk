@@ -1,4 +1,4 @@
-type Codegen {
+type TypescriptClientCodegen {
   """
   The codegen helper's own source, read from the repo root so go.mod and the
   generator templates come with it.
