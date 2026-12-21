@@ -2526,9 +2526,9 @@ type GenerateChecks {
   changed nothing. The installed core still picks the API a scope gets, so the
   owner moves the pin when they want a newer one.
 
-  The fixtures pin core far below the engine's release and above it, the release
-  its betas lead to, so the pin stays whichever way the engine's release
-  compares with it.
+  The fixtures pin core far below the engine's release and above it, at the next
+  patch release, so the pin stays whichever way the engine's release compares
+  with it.
   """
   corePinCheck(ws: Workspace!): Void @check {
     let engine = engineRelease
@@ -2537,10 +2537,11 @@ type GenerateChecks {
     let behind = generatedCorePin(ws, "core-pin-behind", behindPin)
     Asserts.stringContains(behind, "\"@dagger.io/core\": \"" + behindPin + "\"", "a pin below the engine's release should stay. Got: " + behind)
 
-    # The release the engine's betas lead to sits above every one of them.
-    let release = engine.split("-").takeFirst(1).join("")
-    let parts = release.split(".")
-    let aheadPin = ">=" + release + " <" + parts.dropLast(1).join(".") + "." + toString((JSON.decode(parts.takeLast(1).join("")) :: Int!) + 1)
+    # The next patch sits above a stable release as well as above its betas.
+    let parts = engine.split("-").takeFirst(1).join("").split(".")
+    let prefix = parts.dropLast(1).join(".")
+    let patch = (JSON.decode(parts.takeLast(1).join("")) :: Int!) + 1
+    let aheadPin = ">=" + prefix + "." + toString(patch) + " <" + prefix + "." + toString(patch + 1)
     let ahead = generatedCorePin(ws, "core-pin-ahead", aheadPin)
     Asserts.stringContains(ahead, "\"@dagger.io/core\": \"" + aheadPin + "\"", "a pin above the engine's release should stay. Got: " + ahead)
 
