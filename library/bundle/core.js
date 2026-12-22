@@ -54873,7 +54873,7 @@ async function withSession(fct, cfg = {}) {
   }
 }
 // src/core/dist/engineVersion.js
-var ENGINE_VERSION = "v1.0.0-beta.34";
+var ENGINE_VERSION = "v1.0.0";
 // src/core/dist/client.gen.js
 var AcronymStyle;
 (function(AcronymStyle2) {

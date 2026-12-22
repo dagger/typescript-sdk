@@ -19,7 +19,7 @@ type EngineE2e {
   that check red.
 
   That is the release's tag commit when the tag still builds, as
-  v1.0.0-beta.34's does.
+  v1.0.0's does.
   """
   let engineCommit(ws: Workspace!): String! {
     let dependency = ws.moduleSource("/.dagger/modules/engine-e2e").dependencies.{{moduleName, pin}}

@@ -13,9 +13,9 @@ write.
 Workspace state, module discovery and codegen go through the engine's native
 `Workspace` and `ModuleSource` APIs. Generating a module's entrypoint asks the
 engine how it names the module's own declarations (`ModuleSource.naming`,
-dagger/dagger#14996), so this module declares `engineVersion`
-`v1.0.0-beta.26`: install, init and generation all need an engine at that
-release or newer. Module manifests are built with
+dagger/dagger#14996, v1.0.0-beta.26). This module declares `engineVersion`
+`v1.0.0`: install, init and generation all need an engine at that release or
+newer. Module manifests are built with
 [`dagger/sdk-helpers`](https://github.com/dagger/sdk-helpers), the one module
 dependency.
 
@@ -125,7 +125,7 @@ needs an engine carrying
 [dagger/dagger#14038][manifest-v2] — `v1.0.0-beta.15` or newer to load. Pass
 the flag and the module declares a `[runtime]` with the
 `__dagger.entrypoint.ts` that runtime execs instead. Generating either needs
-`v1.0.0-beta.26` or newer.
+`v1.0.0` or newer.
 
 An existing module moves between the two on its next generation: set
 `legacyRuntime` in the scope's settings in `dagger.toml` and run `dagger
@@ -147,7 +147,7 @@ is what runs today.
 ### The engine release a module targets
 
 Each release of this SDK targets one engine release: the one its library bundle
-is built for, `v1.0.0-beta.34` today. A module's core bindings, the
+is built for, `v1.0.0` today. A module's core bindings, the
 `client.gen.ts` in its `sdk/` or `clients/dagger/`, are the library's own copy,
 generated for that release, and the library tells the session it starts to serve
 that release. So the core follows the SDK release, not the engine: updating the
