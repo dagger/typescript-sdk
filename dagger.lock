@@ -2,6 +2,7 @@
 # Any Dagger command may update this file; always commit it with your changes.
 # Run `dagger lock update` to refresh the pinned versions.
 [["version","2"]]
+["","git-latest",["github.com/dagger/dang-sdk"],"refs/tags/v1.3.0"]
 ["","git-latest",["github.com/dagger/go",["tagPrefix","gobuild"],["version","v0.7.0"]],"refs/tags/v0.7.0"]
 ["","git-latest",["github.com/dagger/go",["tagPrefix","gomod"],["version","v0.7.0"]],"refs/tags/v0.7.0"]
 ["","git-latest",["github.com/dagger/go",["version","v0.7.0"]],"refs/tags/v0.7.0"]
@@ -12,6 +13,7 @@
 ["","git-latest",["github.com/dagger/sdk-helpers",["version","v1.0.9"]],"refs/tags/v1.0.9"]
 ["","git-sha",["github.com/containernetworking/plugins","refs/tags/v1.9.0"],"9b3772e1a7abf93cbb7c6526a28bc0d27b830e02"]
 ["","git-sha",["github.com/dagger/alpine","main"],"ff6a5f4c28364912d92c00e682dd0bf19f524ef9"]
+["","git-sha",["github.com/dagger/dang-sdk","refs/tags/v1.3.0"],"dc67b67faaf03909268095e1dc2449411d654530"]
 ["","git-sha",["github.com/dagger/go","refs/tags/v0.7.0"],"164221aa9154b7162eba3dd840622967ae5b5b14"]
 ["","git-sha",["github.com/dagger/sdk-helpers","main"],"69e2b90a3dce437cb07f5ee19ad901bf83fff097"]
 ["","git-sha",["github.com/dagger/sdk-helpers","refs/tags/v1.0.12"],"69e2b90a3dce437cb07f5ee19ad901bf83fff097"]
@@ -39,5 +41,6 @@
 ["","oci-sha",["docker.io/verdaccio/verdaccio:6"],"sha256:43c4067288b050422265407ea2fe747e511fcd0c407a85ec90ab9a326d9400cd"]
 ["","vanity-url",["https://dagger.io/linux/alpine"],"https://github.com/dagger/alpine"]
 ["","vanity-url",["https://dagger.io/linux/wolfi"],"https://github.com/dagger/wolfi"]
+["","vanity-url",["https://dagger.io/sdk/dang"],"https://github.com/dagger/dang-sdk"]
 ["","vanity-url",["https://dagger.io/sdk/go"],"https://github.com/dagger/go-sdk"]
 ["","vanity-url",["https://dagger.io/sdk/helpers"],"https://github.com/dagger/sdk-helpers"]

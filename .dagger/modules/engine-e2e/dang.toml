@@ -9,4 +9,4 @@ dagger = "v1.0.0"
 
 [imports.Dagger.modules.engine-dev]
 pin = "fdc58037bbb4d5e647b2b3ef180355209be00e0e"
-source = "github.com/dagger/dagger/.dagger/modules/engine-dev@main"
+source = "github.com/dagger/dagger/.dagger/modules/engine-dev@v1.0.0"
