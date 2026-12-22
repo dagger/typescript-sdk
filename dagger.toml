@@ -1,4 +1,38 @@
 # Run SDK checks inside the development engine.
 
+[modules.dang-sdk]
+source = "dagger.io/sdk/dang"
+
+[sdks.dang]
+module = "dang-sdk"
+
 [modules.engine-e2e]
 source = ".dagger/modules/engine-e2e"
+
+[sdks.dang.scopes.".dagger/modules/engine-e2e"]
+is-module = true
+name = "engine-e2e"
+clients = ["github.com/dagger/dagger/.dagger/modules/engine-dev@v1.0.0"]
+
+[sdks.dang.scopes.".dagger/modules/e2e"]
+is-module = true
+name = "e2e"
+clients = ["./.dagger/modules/packager", "."]
+
+[sdks.dang.scopes.".dagger/modules/packager"]
+is-module = true
+name = "packager"
+
+[sdks.dang.scopes.".dagger/modules/runtimes"]
+is-module = true
+name = "runtimes"
+clients = ["."]
+
+[sdks.dang.scopes."helpers/codegen"]
+is-module = true
+name = "typescript-client-codegen"
+
+[sdks.dang.scopes."."]
+is-module = true
+name = "typescript-sdk"
+clients = ["dagger.io/sdk/helpers@v1.0.16"]
