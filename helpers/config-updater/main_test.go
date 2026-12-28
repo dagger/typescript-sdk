@@ -12,6 +12,7 @@ func TestUpdatePackageJSON(t *testing.T) {
 	type testCase struct {
 		name        string
 		packageJSON string
+		entrypoint  bool
 		expected    string
 	}
 
@@ -204,11 +205,26 @@ func TestUpdatePackageJSON(t *testing.T) {
 			packageJSON: `{"type": "module", "devDependencies": {"@types/node": "20.1.0"}}`,
 			expected:    `{"type": "module", "dependencies": {"typescript": "5.9.3"}, "devDependencies": {"@types/node": "20.1.0"}}`,
 		},
+		{
+			// Init seeds an entrypoint module through here, so it has to write the
+			// entrypoint's pin: shared-deps keeps whatever it finds. The empty
+			// dependencies is the place shared-deps fills right after.
+			name:        "an entrypoint module gets the entrypoint's typescript as a devDependency",
+			packageJSON: `{}`,
+			entrypoint:  true,
+			expected:    `{"type": "module", "dependencies": {}, "devDependencies": {"typescript": "7.1.2", "@types/node": "^24"}}`,
+		},
+		{
+			name:        "an entrypoint module keeps the typescript it declares",
+			packageJSON: `{"dependencies": {"typescript": "5.9.3"}}`,
+			entrypoint:  true,
+			expected:    `{"type": "module", "dependencies": {"typescript": "5.9.3"}, "devDependencies": {"@types/node": "^24"}}`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			res, err := updatePackageJSON(removeJSONComments(tc.packageJSON))
+			res, err := updatePackageJSON(removeJSONComments(tc.packageJSON), tc.entrypoint)
 			require.NoError(t, err)
 			require.JSONEq(t, tc.expected, res)
 		})
@@ -217,12 +233,13 @@ func TestUpdatePackageJSON(t *testing.T) {
 
 func TestUpdateTSConfig(t *testing.T) {
 	type testCase struct {
-		name       string
-		tsConfig   string
-		coreDir    string
-		clientsDir string
-		modules    []string
-		expected   string
+		name            string
+		tsConfig        string
+		coreDir         string
+		clientsDir      string
+		modules         []string
+		typescriptMajor int
+		expected        string
 	}
 
 	for _, tc := range []testCase{
@@ -435,15 +452,190 @@ func TestUpdateTSConfig(t *testing.T) {
   }
 }`,
 		},
+		{
+			// TypeScript 6 loads no @types package unless named, and the
+			// dispatcher reads `process`.
+			name:            "a module on TypeScript 6 or later names the node types",
+			tsConfig:        `{}`,
+			coreDir:         "-",
+			typescriptMajor: 6,
+			expected: `{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "experimentalDecorators": true,
+    "types": ["node"]
+  }
+}`,
+		},
+		{
+			name:            "the user's own types are kept beside node",
+			tsConfig:        `{"compilerOptions":{"types":["mocha"]}}`,
+			coreDir:         "-",
+			typescriptMajor: 7,
+			expected: `{
+  "compilerOptions": {
+    "types": ["mocha", "node"],
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "experimentalDecorators": true
+  }
+}`,
+		},
+		{
+			name:            "node is not named twice",
+			tsConfig:        `{"compilerOptions":{"types":["node"]}}`,
+			coreDir:         "-",
+			typescriptMajor: 7,
+			expected: `{
+  "compilerOptions": {
+    "types": ["node"],
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "experimentalDecorators": true
+  }
+}`,
+		},
+		{
+			// Naming `types` on 5.x stops it loading every other @types package,
+			// so a module that has not declared a newer compiler is left alone.
+			name:     "a module on TypeScript 5 gets no types",
+			tsConfig: `{"compilerOptions":{"moduleResolution":"Node"}}`,
+			coreDir:  "-",
+			expected: `{
+  "compilerOptions": {
+    "target": "ES2022",
+    "moduleResolution": "Node",
+    "experimentalDecorators": true
+  }
+}`,
+		},
+		{
+			// The 0.x template's tsconfig: TypeScript 7 rejects "Node" outright
+			// (TS5108), so it is the one user value replaced.
+			name: "a module declaring TypeScript 7 moves off the removed node10 resolver",
+			tsConfig: `{
+  "compilerOptions": {
+    "target": "ES2022",
+    "moduleResolution": "Node",
+    "experimentalDecorators": true,
+    "strict": true,
+    "skipLibCheck": true
+  }
+}`,
+			coreDir:         "-",
+			typescriptMajor: 7,
+			expected: `{
+  "compilerOptions": {
+    "target": "ES2022",
+    "moduleResolution": "Bundler",
+    "experimentalDecorators": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "module": "ESNext"
+  }
+}`,
+		},
+		{
+			name:            "classic resolution goes the same way, whatever its case",
+			tsConfig:        `{"compilerOptions":{"module":"CommonJS","moduleResolution":"classic"}}`,
+			coreDir:         "-",
+			typescriptMajor: 7,
+			expected: `{
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "target": "ES2022",
+    "experimentalDecorators": true,
+    "types": ["node"]
+  }
+}`,
+		},
+		{
+			// Deprecated but still working under 6, and Bundler would start
+			// enforcing the exports maps node10 ignores.
+			name:            "a module on TypeScript 6 keeps the node10 resolver",
+			tsConfig:        `{"compilerOptions":{"moduleResolution":"node10"}}`,
+			coreDir:         "-",
+			typescriptMajor: 6,
+			expected: `{
+  "compilerOptions": {
+    "moduleResolution": "node10",
+    "target": "ES2022",
+    "experimentalDecorators": true,
+    "types": ["node"]
+  }
+}`,
+		},
+		{
+			name:            "a resolver TypeScript 7 still has is the user's",
+			tsConfig:        `{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext"}}`,
+			coreDir:         "-",
+			typescriptMajor: 7,
+			expected: `{
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "experimentalDecorators": true,
+    "types": ["node"]
+  }
+}`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			res, err := updateTSConfig(removeJSONComments(tc.tsConfig), tc.coreDir, tc.clientsDir, tc.modules)
+			res, err := updateTSConfig(removeJSONComments(tc.tsConfig), tc.coreDir, tc.clientsDir, tc.modules, tc.typescriptMajor)
 			require.NoError(t, err)
 			require.JSONEq(t, tc.expected, res)
 		})
 	}
+}
+
+func TestDeclaredTypeScriptMajor(t *testing.T) {
+	for _, tc := range []struct {
+		packageJSON string
+		want        int
+	}{
+		{`{}`, 0},
+		{`{"dependencies":{"typescript":"5.9.3"}}`, 5},
+		{`{"devDependencies":{"typescript":"^7.1.2"}}`, 7},
+		{`{"peerDependencies":{"typescript":"~6.0.0"}}`, 6},
+		{`{"devDependencies":{"typescript":">= 7"}}`, 7},
+		{`{"devDependencies":{"typescript":"npm:typescript@7.1.2"}}`, 7},
+		{`{"devDependencies":{"typescript":"10.0.0"}}`, 10},
+		// npm installs the dependencies one when both are declared.
+		{`{"dependencies":{"typescript":"5.9.3"},"devDependencies":{"typescript":"7.1.2"}}`, 5},
+		{`{"devDependencies":{"typescript":"latest"}}`, 0},
+		{`{"devDependencies":{"typescript":"workspace:^7"}}`, 0},
+	} {
+		require.Equal(t, tc.want, declaredTypeScriptMajor(tc.packageJSON), tc.packageJSON)
+	}
+}
+
+// TestRunTSConfigReadsTheWrittenPackageJSON covers the one coupling between
+// subcommands: tsconfig reads the TypeScript version from the package.json the
+// step before it wrote beside its output, and --entrypoint is a flag rather
+// than a position.
+func TestRunTSConfigReadsTheWrittenPackageJSON(t *testing.T) {
+	dir := t.TempDir()
+	out := dir + "/out"
+	require.NoError(t, os.Mkdir(out, 0o755))
+
+	require.NoError(t, run([]string{"shared-deps", dir + "/missing.json", out + "/package.json", "--entrypoint", "-"}))
+	packageJSON, err := os.ReadFile(out + "/package.json")
+	require.NoError(t, err)
+	require.Equal(t, "7.1.2", gjson.GetBytes(packageJSON, "devDependencies.typescript").String())
+
+	require.NoError(t, run([]string{"tsconfig", dir + "/missing.json", out + "/tsconfig.json", "-", "clients"}))
+	tsConfig, err := os.ReadFile(out + "/tsconfig.json")
+	require.NoError(t, err)
+	require.Equal(t, `["node"]`, gjson.GetBytes(tsConfig, "compilerOptions.types").Raw)
 }
 
 func TestUpdateDenoConfig(t *testing.T) {
@@ -717,6 +909,7 @@ func TestUpdateSharedDeps(t *testing.T) {
 		packageJSON string
 		coreRel     string
 		clients     []string
+		entrypoint  bool
 		expected    string
 	}
 
@@ -805,11 +998,29 @@ func TestUpdateSharedDeps(t *testing.T) {
 			clients:     []string{"?test=./clients/test"},
 			expected:    `{"dependencies":{"@dagger.io/test":"file:./clients/test","@dagger.io/dagger":"file:./clients/dagger","typescript":"5.9.3"},"type":"module", "devDependencies": {"@types/node": "^24"}}`,
 		},
+		{
+			// A module under an entrypoint; client scopes, above, keep the
+			// [runtime]'s pin.
+			name:        "an entrypoint module gets the entrypoint's typescript as a devDependency",
+			packageJSON: `{}`,
+			coreRel:     "./clients/dagger",
+			entrypoint:  true,
+			expected:    `{"type":"module","dependencies":{"@dagger.io/dagger":"file:./clients/dagger"}, "devDependencies": {"typescript": "7.1.2", "@types/node": "^24"}}`,
+		},
+		{
+			// The pin every module generated before the entrypoint default
+			// changed carries: regeneration must not move it.
+			name:        "an entrypoint module keeps the typescript it declares",
+			packageJSON: `{"dependencies":{"typescript":"5.9.3"}}`,
+			coreRel:     "./clients/dagger",
+			entrypoint:  true,
+			expected:    `{"type":"module","dependencies":{"@dagger.io/dagger":"file:./clients/dagger","typescript":"5.9.3"}, "devDependencies": {"@types/node": "^24"}}`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			res, err := updateSharedDeps(removeJSONComments(tc.packageJSON), tc.coreRel, tc.clients)
+			res, err := updateSharedDeps(removeJSONComments(tc.packageJSON), tc.coreRel, tc.clients, tc.entrypoint)
 			require.NoError(t, err)
 			require.JSONEq(t, tc.expected, res)
 		})
@@ -822,12 +1033,12 @@ func TestUpdateSharedDeps(t *testing.T) {
 // way round, or deleting a generated package.json and regenerating it produces
 // a diff.
 func TestUpdateSharedDeps_DependencyOrderIsIndependentOfInput(t *testing.T) {
-	seeded, err := updatePackageJSON(`{}`)
+	seeded, err := updatePackageJSON(`{}`, false)
 	require.NoError(t, err)
 
-	wired, err := updateSharedDeps(seeded, "./clients/dagger", []string{"b=./clients/b"})
+	wired, err := updateSharedDeps(seeded, "./clients/dagger", []string{"b=./clients/b"}, false)
 	require.NoError(t, err)
-	scratch, err := updateSharedDeps(`{}`, "./clients/dagger", []string{"b=./clients/b"})
+	scratch, err := updateSharedDeps(`{}`, "./clients/dagger", []string{"b=./clients/b"}, false)
 	require.NoError(t, err)
 
 	require.Equal(t, scratch, wired)
@@ -836,9 +1047,19 @@ func TestUpdateSharedDeps_DependencyOrderIsIndependentOfInput(t *testing.T) {
 		dependencyKeys(wired),
 	)
 
+	// The same for an entrypoint module, whose seeded pin is a devDependency:
+	// init and a regeneration from nothing have to agree on it too.
+	seededEntrypoint, err := updatePackageJSON(`{}`, true)
+	require.NoError(t, err)
+	wiredEntrypoint, err := updateSharedDeps(seededEntrypoint, "./clients/dagger", []string{"b=./clients/b"}, true)
+	require.NoError(t, err)
+	scratchEntrypoint, err := updateSharedDeps(`{}`, "./clients/dagger", []string{"b=./clients/b"}, true)
+	require.NoError(t, err)
+	require.Equal(t, scratchEntrypoint, wiredEntrypoint)
+
 	// A dependency of the user's own is sorted in with the rest rather than kept
 	// wherever it happened to sit.
-	withUserDep, err := updateSharedDeps(`{"dependencies":{"lodash":"^4"}}`, "./clients/dagger", nil)
+	withUserDep, err := updateSharedDeps(`{"dependencies":{"lodash":"^4"}}`, "./clients/dagger", nil, false)
 	require.NoError(t, err)
 	require.Equal(t,
 		[]string{"@dagger.io/dagger", "lodash", "typescript"},
@@ -859,7 +1080,7 @@ func dependencyKeys(packageJSON string) []string {
 
 func TestUpdateSharedDeps_RejectsMalformedClientSpec(t *testing.T) {
 	for _, spec := range []string{"noequals", "=onlyrel", "name="} {
-		_, err := updateSharedDeps(`{}`, "core", []string{spec})
+		_, err := updateSharedDeps(`{}`, "core", []string{spec}, false)
 		require.Error(t, err, "spec %q must be rejected", spec)
 	}
 }

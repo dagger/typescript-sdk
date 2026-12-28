@@ -1589,15 +1589,65 @@ type GenerateChecks {
   other type-check in this repo runs against a fixture whose tsconfig was
   hand-written with good options, or installs `@types/node` itself, which is
   exactly why none of them noticed.
+
+  That makes it the TypeScript 7 lane too, the compiler a new entrypoint module
+  declares. 6 and later load no @types package unless the tsconfig names it, so
+  this used to fail on the dispatcher's `process` and core.d.ts's node:stream
+  (TS2591) the moment a module moved past 5.
   """
   generateModuleTypeChecksCheck(ws: Workspace!): Void @check {
     let path = fixtures.out + "/typecheck-node"
     let changes = Gen.scope(ws, path, "typecheck-node", legacyRuntime: false)
 
+    Asserts.stringContains(
+      changes.layer.file(path + "/package.json").contents,
+      "\"typescript\": \"7.",
+      "a new entrypoint module should declare TypeScript 7, the compiler this check type-checks it with",
+    )
+
     container
       .from("node:22-alpine")
       .withMountedCache("/root/.npm", cacheVolume("npm-cache"))
       .withDirectory("/app", changes.layer.directory(path))
+      .withWorkdir("/app")
+      .withExec(["npm", "install", "--no-audit", "--no-fund"])
+      .withExec(["npx", "--no-install", "tsc", "--noEmit", "-p", "tsconfig.json"])
+      .sync
+
+    null
+  }
+
+  """
+  A module still on the 0.x template's tsconfig should type-check once it
+  declares TypeScript 7, with nothing but a generation in between.
+
+  Generation fills in only what a tsconfig leaves out, so a module carried over
+  from 0.x keeps `"moduleResolution": "Node"` — a resolver TypeScript 7 removed
+  outright (TS5108), and the one shape of user config generation replaces, only
+  for a module declaring 7. It also needs the node types named, for the same
+  reason as generateModuleTypeChecksCheck. Seeded as init over existing config,
+  which runs both of config-updater's tsconfig call sites.
+  """
+  generateTypeScript7LegacyTsconfigTypeChecksCheck(ws: Workspace!): Void @check {
+    let path = fixtures.out + "/typecheck-ts7-legacy-tsconfig"
+    let seeded = ws
+      .withNewFile("/" + path + "/package.json", "{\n  \"devDependencies\": {\n    \"typescript\": \"7.1.2\"\n  }\n}\n")
+      .withNewFile(
+        "/" + path + "/tsconfig.json",
+        "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"moduleResolution\": \"Node\",\n    \"experimentalDecorators\": true,\n    \"strict\": true,\n    \"skipLibCheck\": true\n  }\n}\n",
+      )
+    let tree = seeded.withChanges(Gen.scope(seeded, path, "typecheck-ts7-legacy-tsconfig", legacyRuntime: false)).directory("/" + path)
+
+    Asserts.stringContains(
+      tree.file("tsconfig.json").contents,
+      "\"moduleResolution\": \"Bundler\"",
+      "a module declaring TypeScript 7 should move off the removed node10 resolver",
+    )
+
+    container
+      .from("node:22-alpine")
+      .withMountedCache("/root/.npm", cacheVolume("npm-cache"))
+      .withDirectory("/app", tree)
       .withWorkdir("/app")
       .withExec(["npm", "install", "--no-audit", "--no-fund"])
       .withExec(["npx", "--no-install", "tsc", "--noEmit", "-p", "tsconfig.json"])

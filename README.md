@@ -63,6 +63,18 @@ Init never removes what is already at the target path. If `package.json`,
 them rather than overwriting — your scripts, path aliases, unstable flags, and
 other custom settings are preserved — and any other file is left untouched.
 
+A new module declares `typescript` 7 as a devDependency. Nothing compiles with
+it at call time: it is your `tsc`'s and your editor's. A module keeps whatever
+version it already declares, and under `legacyRuntime` the default stays
+`5.9.3`, the engine's own TypeScript runtime default. So does a module on Yarn
+Berry: its install brings devDependencies into every call, and before yarn
+4.19 it cannot install TypeScript 7 at all — declare 7 there only with a newer
+yarn.
+For a module declaring TypeScript 6 or later, generation names `node` in
+`compilerOptions.types`, which those versions no longer load on their own; for
+7, it moves a `moduleResolution` of `node`, `node10` or `classic` — removed in
+7 — to `Bundler`, the resolver a new module gets.
+
 A scope whose module is still configured by a pre-1.0 `dagger.json` is migrated
 on its first generation: the manifest is rewritten as `dagger-module.toml`, with
 `source`, `include` and `[[dependencies]]` carried over, and the `dagger.json` is
