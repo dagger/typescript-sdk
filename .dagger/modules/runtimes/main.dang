@@ -758,6 +758,10 @@ type Runtimes {
   The pin is a plain `packageManager` field, which is both what the flag writes
   and what a user writes by hand, and the fixture's check reads the tree the
   install produced to say which yarn produced it.
+
+  It is also what holds a Berry module on TypeScript 5.9.3 (typescriptPinArgs):
+  Berry installs devDependencies on every call, and yarn 4.9.1 cannot install
+  the TypeScript 7 a new entrypoint module otherwise declares.
   """
   entrypointYarnBerryCheck(ws: Workspace!): Void @check {
     let path = fixtures + "/yarn-berry"

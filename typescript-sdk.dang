@@ -1571,6 +1571,21 @@ type TypescriptSdk {
   }
 
   """
+  The flag that gives a module config-updater's entrypoint typescript pin —
+  TypeScript 7, as a devDependency — or none, for the `[runtime]`'s 5.9.3.
+
+  Yarn Berry keeps the `[runtime]`'s under an entrypoint too: its install is
+  the one a call runs with devDependencies included (dangInstallExecs), and
+  until yarn 4.19 its builtin TypeScript patch fails on 7 — `ENOENT` on the
+  `lib/_tsc.js` the native compiler no longer ships — so every call would.
+  """
+  let typescriptPinArgs(packageManager: String!): [String!]! {
+    let yarnMajor = packageManager.trimPrefix("yarn@").split(".").takeFirst(1).join("")
+    let berry = packageManager.hasPrefix("yarn@") and yarnMajor != "1"
+    if (legacyRuntime or berry) { [] } else { ["--entrypoint"] }
+  }
+
+  """
   The image a scope's entrypoint recipe builds on, as `dagger.baseImage` records
   it — empty for the image this SDK pins.
 
@@ -1618,7 +1633,7 @@ type TypescriptSdk {
         scopeFile(scope, "bun.lock"),
       ])
 
-      let rendered = renderedTemplate(name, starter, rt, existing, scope)
+      let rendered = renderedTemplate(name, starter, rt, existing, scope, effectivePackageManager(ws, scope, rt))
       let configured = configuredTemplate(rendered, rt, packageManager, baseImage)
 
       ws.withDirectory("/" + scope, configured)
@@ -1672,9 +1687,10 @@ type TypescriptSdk {
   Seeds index.ts from the template, then layers in runtime-specific config
   files via the config-updater helper. The config-updater reads existing user
   config files (rooted at modPath in `existing`) so any user customizations are
-  preserved; only Dagger-required keys are added or refreshed.
+  preserved; only Dagger-required keys are added or refreshed. `packageManager`
+  is the scope's effective one, which picks the typescript pin init seeds.
   """
-  let renderedTemplate(name: String!, template: String!, runtime: Runtime!, existing: Directory!, modPath: String!): Directory! {
+  let renderedTemplate(name: String!, template: String!, runtime: Runtime!, existing: Directory!, modPath: String!, packageManager: String!): Directory! {
     let existingPrefix = if (modPath == ".") { "/existing/" } else { "/existing/" + modPath + "/" }
     let wsPrefix = if (modPath == ".") { "" } else { modPath + "/" }
 
@@ -1688,9 +1704,11 @@ type TypescriptSdk {
       .withDirectory("/existing", existing)
       .withExec(["render-template", name, "/template", "/rendered"] + splitClientArgs)
 
+    let pinArgs = typescriptPinArgs(packageManager)
+
     let withConfig = if (runtime == Runtime.NODE) {
       builder
-        .withExec(["config-updater", "package-json", existingPrefix + "package.json", "/rendered/package.json"])
+        .withExec(["config-updater", "package-json", existingPrefix + "package.json", "/rendered/package.json"] + pinArgs)
         .withExec(["config-updater", "tsconfig", existingPrefix + "tsconfig.json", "/rendered/tsconfig.json", "", "clients"])
     } else if (runtime == Runtime.BUN) {
       # The Dagger TypeScript runtime picks bun over node by spotting bun.lock,
@@ -1698,7 +1716,7 @@ type TypescriptSdk {
       # one we leave it alone: init layers the template onto the existing
       # directory, so writing it here would truncate the user's lockfile.
       let nodeConfig = builder
-        .withExec(["config-updater", "package-json", existingPrefix + "package.json", "/rendered/package.json"])
+        .withExec(["config-updater", "package-json", existingPrefix + "package.json", "/rendered/package.json"] + pinArgs)
         .withExec(["config-updater", "tsconfig", existingPrefix + "tsconfig.json", "/rendered/tsconfig.json", "", "clients"])
       if (existing.exists(wsPrefix + "bun.lock")) {
         nodeConfig
@@ -2391,7 +2409,7 @@ type TypescriptSdk {
     # speculatively so a module whose source imports its own client can load,
     # and the second pass corrects the set to what exists.
     let aliasModules = clientNames.filter { m => m != moduleName } + [moduleName]
-    base.withDirectory(".", moduleConfigDirectory(existing, runtime, aliasModules, clientNames, coreSpec))
+    base.withDirectory(".", moduleConfigDirectory(existing, runtime, aliasModules, clientNames, coreSpec, packageManager))
   }
 
   """
@@ -2442,9 +2460,10 @@ type TypescriptSdk {
   included, since it only exists when the user asked for it — are file:
   dependencies. The embedded layout keeps its tsconfig path aliases. Callers
   derive the name set from the bindings of the pass they are writing, and core
-  from moduleCoreSpec.
+  from moduleCoreSpec. `packageManager` is the entrypoint recipe's, which picks
+  the typescript pin (typescriptPinArgs).
   """
-  let moduleConfigDirectory(existing: Directory!, runtime: Runtime!, aliasModules: [String!]!, clientNames: [String!]!, coreSpec: String!): Directory! {
+  let moduleConfigDirectory(existing: Directory!, runtime: Runtime!, aliasModules: [String!]!, clientNames: [String!]!, coreSpec: String!, packageManager: String!): Directory! {
     let configUpdater = configUpdaterBuilder
       .withDirectory("/existing", existing)
       .withDirectory("/out", directory)
@@ -2531,7 +2550,7 @@ type TypescriptSdk {
       # through node_modules after an install, so the tsconfig carries no path
       # alias at all — "-" writes none and removes one an earlier layout left.
       configUpdater
-        .withExec(["config-updater", "shared-deps", "/existing/package.json", "/out/package.json", coreRelOrNone] + libraryDepPairs(coreSpec) + clientPairs)
+        .withExec(["config-updater", "shared-deps", "/existing/package.json", "/out/package.json", coreRelOrNone] + libraryDepPairs(coreSpec) + clientPairs + typescriptPinArgs(packageManager))
         .withExec(["config-updater", "tsconfig", "/existing/tsconfig.json", "/out/tsconfig.json", "-", "clients"])
         .directory("/out")
     } else {
@@ -3059,12 +3078,12 @@ type TypescriptSdk {
           .withoutDirectory("clients")
           .withDirectory("clients", withClientPackageManifests(clients, clientNames, coreSpec))
           .withDirectory("clients/dagger", corePackageOrEmpty(bindings, coreSpec))
-          .withDirectory(".", moduleConfigDirectory(existing, rt, aliasModules, clientNames, coreSpec))
+          .withDirectory(".", moduleConfigDirectory(existing, rt, aliasModules, clientNames, coreSpec, effectivePackageManager(staged, sourcePath, rt)))
       } else {
         generated
           .withoutDirectory("sdk")
           .withDirectory("sdk", embeddedSdkDirectory(bindings))
-          .withDirectory(".", moduleConfigDirectory(existing, rt, aliasModules, clientNames, coreSpec))
+          .withDirectory(".", moduleConfigDirectory(existing, rt, aliasModules, clientNames, coreSpec, ""))
       }
     }
   }

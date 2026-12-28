@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -37,8 +40,20 @@ func main() {
 }
 
 func run(args []string) error {
+	// --entrypoint marks a module loaded through an [entrypoint] rather than a
+	// [runtime], which is what picks the typescript pin package-json and
+	// shared-deps write (see pinTypeScript).
+	entrypoint := false
+	args = slices.DeleteFunc(args, func(arg string) bool {
+		if arg == "--entrypoint" {
+			entrypoint = true
+			return true
+		}
+		return false
+	})
+
 	if len(args) < 3 {
-		return fmt.Errorf("usage: config-updater <subcommand> INPUT_PATH OUTPUT_PATH [args...]")
+		return fmt.Errorf("usage: config-updater <subcommand> INPUT_PATH OUTPUT_PATH [args...] [--entrypoint]")
 	}
 
 	subcommand := args[0]
@@ -54,17 +69,25 @@ func run(args []string) error {
 	var updated string
 	switch subcommand {
 	case "package-json":
-		updated, err = updatePackageJSON(input)
+		updated, err = updatePackageJSON(input, entrypoint)
 	case "tsconfig":
 		// tsconfig INPUT OUTPUT CORE_DIR CLIENTS_DIR [MODULE...] — point
 		// @dagger.io/dagger at CORE_DIR (config-relative; empty = the module's
 		// own ./sdk) and add one @dagger.io/<module> alias per generated client,
 		// pointing at ./<CLIENTS_DIR>/<module>.gen.ts (or ./<module>.gen.ts when
 		// CLIENTS_DIR is empty, for a flat client scope).
+		//
+		// The compiler options depend on the TypeScript version the module
+		// declares, read from the package.json beside OUTPUT: every caller
+		// writes that one first, so it already carries the pin this run settled.
 		if len(extra) < 2 {
 			return fmt.Errorf("usage: config-updater tsconfig INPUT_PATH OUTPUT_PATH CORE_DIR CLIENTS_DIR [MODULE...]")
 		}
-		updated, err = updateTSConfig(input, extra[0], extra[1], extra[2:])
+		packageJSON, readErr := readInput(filepath.Join(filepath.Dir(outputPath), "package.json"))
+		if readErr != nil {
+			return readErr
+		}
+		updated, err = updateTSConfig(input, extra[0], extra[1], extra[2:], declaredTypeScriptMajor(packageJSON))
 	case "deno-config":
 		// deno-config INPUT OUTPUT CORE_DIR CLIENTS_DIR [MODULE...] [-- NAME=TARGET...]
 		//
@@ -109,9 +132,9 @@ func run(args []string) error {
 		// @dagger.io/* namespace the SDK owns. CORE_REL and each CLIENT_REL are
 		// paths relative to the directory holding this package.json.
 		if len(extra) < 1 {
-			return fmt.Errorf("usage: config-updater shared-deps INPUT_PATH OUTPUT_PATH CORE_REL [NAME=REL ...]")
+			return fmt.Errorf("usage: config-updater shared-deps INPUT_PATH OUTPUT_PATH CORE_REL [NAME=REL ...] [--entrypoint]")
 		}
-		updated, err = updateSharedDeps(input, extra[0], extra[1:])
+		updated, err = updateSharedDeps(input, extra[0], extra[1:], entrypoint)
 	default:
 		return fmt.Errorf("unknown subcommand %q (expected one of: package-json, tsconfig, deno-config, deno-deps, shared-deps)", subcommand)
 	}
@@ -149,17 +172,30 @@ func readInput(path string) (string, error) {
 	return stripped, nil
 }
 
-func updatePackageJSON(packageJSON string) (string, error) {
+func updatePackageJSON(packageJSON string, entrypoint bool) (string, error) {
 	packageJSON, err := sjson.Set(packageJSON, "type", "module")
 	if err != nil {
 		return "", fmt.Errorf("set type=module: %w", err)
 	}
 
-	// Pin typescript unless the module already chose a version. The runtime
-	// mounts its own prebuilt copy — and skips dependency installation for an
-	// otherwise dependency-free module — only when the pin matches the engine's
-	// default, so drifting from it silently turns every call into an install.
-	packageJSON, err = pinTypeScript(packageJSON)
+	// Pin typescript unless the module already chose a version. Under a
+	// [runtime], the runtime mounts its own prebuilt copy — and skips dependency
+	// installation for an otherwise dependency-free module — only when the pin
+	// matches the engine's default, so drifting from it silently turns every
+	// call into an install. Init seeds an entrypoint module through here too,
+	// with the entrypoint's pin, so shared-deps finds it already settled.
+	//
+	// That pin is a devDependency, and seeding it alone would put
+	// devDependencies ahead of the dependencies shared-deps links next, where a
+	// manifest wired from nothing has them the other way round: holding the
+	// place keeps the two byte-identical (TestUpdateSharedDeps_DependencyOrder…).
+	if entrypoint {
+		packageJSON, err = setValueIfNotExists(packageJSON, "dependencies", map[string]any{})
+		if err != nil {
+			return "", fmt.Errorf("seed dependencies: %w", err)
+		}
+	}
+	packageJSON, err = pinTypeScript(packageJSON, entrypoint)
 	if err != nil {
 		return "", err
 	}
@@ -216,7 +252,7 @@ func updatePackageJSON(packageJSON string) (string, error) {
 //
 // Non-@dagger.io dependencies, and every other key in the file, are the user's
 // and are left untouched.
-func updateSharedDeps(packageJSON, coreRel string, clientPairs []string) (string, error) {
+func updateSharedDeps(packageJSON, coreRel string, clientPairs []string, entrypoint bool) (string, error) {
 	// "type" is the user's field, so only an absent one is filled in: a scope
 	// that declares its module system — "commonjs" included — keeps it. The
 	// generated packages carry their own "type": "module", so they load as ESM
@@ -313,7 +349,7 @@ func updateSharedDeps(packageJSON, coreRel string, clientPairs []string) (string
 		}
 	}
 
-	packageJSON, err = pinTypeScript(packageJSON)
+	packageJSON, err = pinTypeScript(packageJSON, entrypoint)
 	if err != nil {
 		return "", err
 	}
@@ -386,24 +422,57 @@ func isScopeLocalFileRef(value string) bool {
 // defaultTypeScriptVersion mirrors dagger/dagger tsdistconsts.DefaultTypeScriptVersion.
 const defaultTypeScriptVersion = "5.9.3"
 
+// entrypointTypeScriptVersion is the compiler a new entrypoint module gets.
+// Nothing at call time reads it — the recipe bundles with esbuild, and the
+// scanner installs its own compiler — so unlike the [runtime] pin it needs
+// no engine to match, and is a devDependency for the reason pinNodeTypes
+// gives: the install every call runs skips the ~34MB TypeScript 7 package.
+const entrypointTypeScriptVersion = "7.1.2"
+
 // pinTypeScript adds the default typescript pin unless the module already
 // declares one, in any dependency section. devDependencies is the normal
 // place to put a compiler, and peerDependencies is where `bun init` puts it,
 // so writing dependencies.typescript without looking there leaves the module
 // declaring two versions of the same package — npm resolves that to the
 // runtime one, quietly overriding the compiler the user chose.
-func pinTypeScript(packageJSON string) (string, error) {
+//
+// The default is the [runtime]'s, which client scopes keep too, unless
+// entrypoint is set; a scope that already declares a version keeps it either
+// way, so a module moved onto an entrypoint keeps the compiler it had.
+func pinTypeScript(packageJSON string, entrypoint bool) (string, error) {
 	for _, section := range []string{"dependencies", "devDependencies", "peerDependencies"} {
 		if gjson.Get(packageJSON, section+".typescript").Exists() {
 			return packageJSON, nil
 		}
 	}
 
-	packageJSON, err := sjson.Set(packageJSON, "dependencies.typescript", defaultTypeScriptVersion)
+	key, version := "dependencies.typescript", defaultTypeScriptVersion
+	if entrypoint {
+		key, version = "devDependencies.typescript", entrypointTypeScriptVersion
+	}
+	packageJSON, err := sjson.Set(packageJSON, key, version)
 	if err != nil {
 		return "", fmt.Errorf("set typescript dependency: %w", err)
 	}
 	return packageJSON, nil
+}
+
+// declaredTypeScriptMajor is the major version of the typescript a
+// package.json declares, read the way pinTypeScript looks for it, or 0 when
+// there is none or the spec does not start with a version ("latest", a
+// workspace: or git reference) — callers treat 0 as "not known to be newer".
+// A range counts by its lower bound.
+func declaredTypeScriptMajor(packageJSON string) int {
+	for _, section := range []string{"dependencies", "devDependencies", "peerDependencies"} {
+		spec := gjson.Get(packageJSON, section+".typescript")
+		if !spec.Exists() {
+			continue
+		}
+		version := strings.TrimLeft(strings.TrimPrefix(spec.String(), "npm:typescript@"), "^~>=v ")
+		major, _ := strconv.Atoi(version[:len(version)-len(strings.TrimLeft(version, "0123456789"))])
+		return major
+	}
+	return 0
 }
 
 const (
@@ -451,7 +520,7 @@ func pinNodeTypes(packageJSON string) (string, error) {
 // through package.json + an install, not a tsconfig path.
 const noLibAlias = "-"
 
-func updateTSConfig(tsConfig, coreDir, clientsDir string, modules []string) (string, error) {
+func updateTSConfig(tsConfig, coreDir, clientsDir string, modules []string, typescriptMajor int) (string, error) {
 	var err error
 	if coreDir == noLibAlias {
 		tsConfig, err = removeLibAliases(tsConfig, "compilerOptions.paths")
@@ -481,7 +550,7 @@ func updateTSConfig(tsConfig, coreDir, clientsDir string, modules []string) (str
 		return "", fmt.Errorf("set experimentalDecorators: %w", err)
 	}
 
-	return fillTSConfigDefaults(tsConfig)
+	return fillTSConfigDefaults(tsConfig, typescriptMajor)
 }
 
 // fillTSConfigDefaults writes the compiler options a generated module needs to
@@ -498,10 +567,44 @@ func updateTSConfig(tsConfig, coreDir, clientsDir string, modules []string) (str
 // module's call, and regeneration must not drag it back. No `lib`, because the
 // default for a target already includes it; no `strict`, because turning it on
 // is a judgement about the user's own code.
-func fillTSConfigDefaults(tsConfig string) (string, error) {
+//
+// Two exceptions, each for a TypeScript the module declares
+// (typescriptMajor, 0 when unknown) where the generated files cannot
+// type-check otherwise.
+func fillTSConfigDefaults(tsConfig string, typescriptMajor int) (string, error) {
 	tsConfig, err := setValueIfNotExists(tsConfig, "compilerOptions.target", "ES2022")
 	if err != nil {
 		return "", fmt.Errorf("set target: %w", err)
+	}
+
+	// TypeScript 6 stopped loading installed @types packages on its own
+	// (`types` defaults to []), so the @types/node pinNodeTypes declares
+	// reaches the program only when named: without it the dispatcher's
+	// `process` and node:fs, and core.d.ts's node:stream, fail with TS2591. Named
+	// here, not by a `/// <reference types="node" />` in those files, because
+	// Deno shares them and rejects that directive. Not on 5.x, where naming
+	// `types` would stop it loading the user's other @types packages.
+	if typescriptMajor >= 6 {
+		tsConfig, err = appendIfNotExists(tsConfig, "compilerOptions.types", "node")
+		if err != nil {
+			return "", fmt.Errorf("add node types: %w", err)
+		}
+	}
+
+	// TypeScript 7 removed the node10 and classic resolvers outright (TS5108,
+	// with no ignoreDeprecations escape), so a module still on the 0.x
+	// template's `"moduleResolution": "Node"` stops compiling the moment it
+	// declares 7. Only then is the user's value replaced, by the pair a new
+	// module gets: under 5 and 6 it still resolves, and Bundler enforces the
+	// `exports` maps node10 ignores, which can break a deep import.
+	resolver := strings.ToLower(gjson.Get(tsConfig, "compilerOptions.moduleResolution").String())
+	if typescriptMajor >= 7 && slices.Contains([]string{"node", "node10", "classic"}, resolver) {
+		for _, kv := range [][2]string{{"module", "ESNext"}, {"moduleResolution", "Bundler"}} {
+			tsConfig, err = sjson.Set(tsConfig, "compilerOptions."+kv[0], kv[1])
+			if err != nil {
+				return "", fmt.Errorf("set %s: %w", kv[0], err)
+			}
+		}
 	}
 
 	// Written as a pair or not at all: the two constrain each other, so filling
